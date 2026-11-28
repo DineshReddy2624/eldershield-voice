@@ -17,6 +17,8 @@ class HealthResponse(BaseModel):
 
     status: str = Field(..., examples=["healthy"])
     application: str = Field(..., examples=["ElderShield Voice"])
+    database: str = Field(..., examples=["sqlite"])
+    database_connected: bool = True
 
 
 class IntegrationStatus(BaseModel):

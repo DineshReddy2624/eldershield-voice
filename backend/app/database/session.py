@@ -1,8 +1,9 @@
-"""SQLAlchemy database configuration with automatic SQLite fallback."""
+"""SQLAlchemy database configuration with strict PostgreSQL mode and optional SQLite fallback."""
 
 import logging
 from pathlib import Path
-from typing import Generator, Tuple
+from typing import Any, Dict, Generator, Tuple
+from urllib.parse import parse_qs, urlparse
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
@@ -15,6 +16,44 @@ logger = logging.getLogger("eldershield.database")
 
 class Base(DeclarativeBase):
     """Base class for all SQLAlchemy ORM models."""
+
+
+def normalize_postgres_url(raw_url: str) -> str:
+    """
+    Normalize a PostgreSQL connection string for SQLAlchemy 2.0.
+
+    Converts legacy `postgres://` scheme to `postgresql://` and validates
+    that the URL uses a PostgreSQL scheme.
+    """
+    cleaned = raw_url.strip()
+    if cleaned.startswith("postgres://"):
+        cleaned = "postgresql://" + cleaned[len("postgres://") :]
+    if not (
+        cleaned.startswith("postgresql://")
+        or cleaned.startswith("postgresql+psycopg2://")
+    ):
+        raise ValueError(
+            "Invalid DATABASE_URL scheme. Expected a PostgreSQL URI starting with 'postgresql://'."
+        )
+    return cleaned
+
+
+def build_postgres_connect_args(pg_url: str) -> Dict[str, Any]:
+    """
+    Build psycopg2 connect_args with timeout and SSL enforcement for remote hosts.
+
+    If `sslmode` is not already present in the query string and the target host is
+    not localhost/127.0.0.1, enforces `sslmode=require` (required by Supabase).
+    """
+    connect_args: Dict[str, Any] = {"connect_timeout": 10}
+    parsed = urlparse(pg_url)
+    query_params = parse_qs(parsed.query)
+    hostname = (parsed.hostname or "").lower()
+
+    if "sslmode" not in query_params and hostname not in ("localhost", "127.0.0.1", "::1"):
+        connect_args["sslmode"] = "require"
+
+    return connect_args
 
 
 def _build_sqlite_engine(sqlite_path: str) -> Engine:
@@ -30,28 +69,64 @@ def _build_sqlite_engine(sqlite_path: str) -> Engine:
     )
 
 
+def _build_postgres_engine(pg_url: str) -> Engine:
+    """Create a PostgreSQL SQLAlchemy engine and verify connectivity."""
+    normalized_url = normalize_postgres_url(pg_url)
+    connect_args = build_postgres_connect_args(normalized_url)
+
+    pg_engine = create_engine(
+        normalized_url,
+        pool_pre_ping=True,
+        pool_recycle=300,
+        connect_args=connect_args,
+        future=True,
+    )
+    with pg_engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    return pg_engine
+
+
 def create_database_engine(settings: Settings) -> Tuple[Engine, str]:
     """
-    Create the database engine based on settings.
+    Create the database engine based on DATABASE_MODE and DATABASE_URL.
 
-    Uses SQLite by default. If DATABASE_URL is configured and DATABASE_MODE allows
-    PostgreSQL, attempts to connect to PostgreSQL/Supabase and falls back to
-    SQLite with a warning if the connection fails.
+    Modes:
+    - `sqlite`: Always use local SQLite.
+    - `postgresql`: Require valid DATABASE_URL and live PostgreSQL connectivity.
+      Never silently falls back to SQLite.
+    - `auto`: Use PostgreSQL if DATABASE_URL is configured and reachable;
+      otherwise fall back to SQLite with a warning.
     """
     mode = settings.database_mode.strip().lower()
     db_url = settings.database_url.strip()
 
-    if mode != "sqlite" and db_url:
-        try:
-            pg_engine = create_engine(
-                db_url,
-                pool_pre_ping=True,
-                connect_args={"connect_timeout": 5},
-                future=True,
+    if mode not in ("auto", "sqlite", "postgresql"):
+        raise ValueError(
+            f"Unsupported DATABASE_MODE '{settings.database_mode}'. Expected 'auto', 'sqlite', or 'postgresql'."
+        )
+
+    if mode == "postgresql":
+        if not db_url:
+            raise RuntimeError(
+                "DATABASE_MODE is set to 'postgresql', but DATABASE_URL is not configured."
             )
-            with pg_engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
-            logger.info("Connected to PostgreSQL database successfully.")
+        try:
+            pg_engine = _build_postgres_engine(db_url)
+            logger.info("Connected to PostgreSQL database successfully (mode=postgresql).")
+            return pg_engine, "postgresql"
+        except Exception as exc:
+            logger.error(
+                "PostgreSQL connection failed in strict 'postgresql' mode (%s).",
+                type(exc).__name__,
+            )
+            raise RuntimeError(
+                f"PostgreSQL connection failed ({type(exc).__name__}). Verify DATABASE_URL, SSL, and network access."
+            ) from exc
+
+    if mode == "auto" and db_url:
+        try:
+            pg_engine = _build_postgres_engine(db_url)
+            logger.info("Connected to PostgreSQL database successfully (mode=auto).")
             return pg_engine, "postgresql"
         except Exception as exc:
             logger.warning(
@@ -81,6 +156,7 @@ def get_db() -> Generator[Session, None, None]:
 def init_db() -> None:
     """Initialize database tables and seed minimal demo records if empty."""
     from app.models.demo import DemoProfile  # noqa: F401
+    from app.models.user import User  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
 
@@ -115,4 +191,8 @@ def init_db() -> None:
             ]
             db.add_all(demo_records)
             db.commit()
-            logger.info("Seeded %d demo profiles into %s database.", len(demo_records), ACTIVE_DATABASE_MODE)
+            logger.info(
+                "Seeded %d demo profiles into %s database.",
+                len(demo_records),
+                ACTIVE_DATABASE_MODE,
+            )
