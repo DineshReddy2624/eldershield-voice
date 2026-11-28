@@ -1,0 +1,213 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import {
+  Bell,
+  ExternalLink,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  ShieldCheck,
+  ShieldOff,
+  Timer,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import { StatusCard } from "@/components/family/StatusCard";
+import { Timeline } from "@/components/family/Timeline";
+import { Toast } from "@/components/ui/Toast";
+import { createElder, resetDemoState } from "@/lib/api";
+import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
+import { useElderStore } from "@/lib/store";
+import { useIncidentStream } from "@/lib/useIncidentStream";
+
+export default function FamilyDashboardPage() {
+  const elderId = useElderStore((s) => s.elderId);
+  const demoMode = useElderStore((s) => s.demoMode);
+  const setDemoMode = useElderStore((s) => s.setDemoMode);
+  const { data, status, isReconnecting, error, refresh } =
+    useIncidentStream(elderId);
+  const [pushMessage, setPushMessage] = useState<string | null>(null);
+  const [togglingShare, setTogglingShare] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const iosWarning = isIosNonStandalone();
+
+  const latestIncident = data?.incidents[0];
+  const sharingEnabled = data?.elder.sharing_enabled ?? true;
+
+  async function handleResetDemo() {
+    setResetting(true);
+    try {
+      await resetDemoState();
+      await refresh();
+      setToast("Demo data reset to initial state.");
+    } finally {
+      setResetting(false);
+    }
+  }
+
+  async function handleEnablePush() {
+    const res = await subscribeFamilyPush();
+    setPushMessage(res.message);
+  }
+
+  async function handleToggleSharing() {
+    if (!data?.elder) return;
+    setTogglingShare(true);
+    try {
+      await createElder({
+        name: data.elder.name,
+        language: data.elder.language,
+        sharing_enabled: !sharingEnabled,
+      });
+      await refresh();
+    } finally {
+      setTogglingShare(false);
+    }
+  }
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-6 p-6">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-extrabold">Family Dashboard</h1>
+          <div className="mt-1 flex items-center gap-2 text-sm text-[var(--color-text-muted)]">
+            {isReconnecting ? (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-warn-bg)] px-2.5 py-1 font-bold text-[var(--color-warn)]">
+                <WifiOff className="h-4 w-4" aria-hidden="true" />
+                <span>Reconnecting...</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 font-semibold">
+                <Wifi className="h-4 w-4 text-[var(--color-safe)]" aria-hidden="true" />
+                <span>
+                  {status === "live" ? "Live" : "Syncing"} ·{" "}
+                  {data?.elder.name ?? "Elder"}
+                </span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={refresh}
+            className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <span>Refresh</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleEnablePush}
+            className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+          >
+            <Bell className="h-4 w-4" aria-hidden="true" />
+            <span>Alerts</span>
+          </button>
+          <Link
+            href="/family/setup"
+            className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+          >
+            <Settings className="h-4 w-4" aria-hidden="true" />
+            <span>Setup</span>
+          </Link>
+          <Link
+            href="/ack/demo-token"
+            className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--color-primary)] px-3 py-2 text-sm font-bold text-white"
+          >
+            <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            <span>Ack Link</span>
+          </Link>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!sharingEnabled}
+            disabled={togglingShare}
+            onClick={handleToggleSharing}
+            className={`flex min-h-[44px] items-center gap-2 rounded-xl border-2 px-3 py-2 text-sm font-bold ${
+              sharingEnabled
+                ? "border-[var(--color-safe)] bg-[var(--color-surface)] text-[var(--color-text)]"
+                : "border-[var(--color-warn)] bg-[var(--color-warn-bg)] text-[var(--color-warn)]"
+            }`}
+          >
+            {sharingEnabled ? (
+              <ShieldCheck className="h-4 w-4 text-[var(--color-safe)]" aria-hidden="true" />
+            ) : (
+              <ShieldOff className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>{sharingEnabled ? "Stop sharing" : "Sharing stopped"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDemoMode(!demoMode)}
+            className={`flex min-h-[44px] items-center gap-2 rounded-xl border-2 px-3 py-2 text-sm font-bold ${
+              demoMode
+                ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)]"
+            }`}
+          >
+            <Timer className="h-4 w-4" aria-hidden="true" />
+            <span>{demoMode ? "Demo 3s: ON" : "Demo 3s: OFF"}</span>
+          </button>
+          <button
+            type="button"
+            disabled={resetting}
+            onClick={handleResetDemo}
+            className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            <span>{resetting ? "Resetting..." : "Reset Demo"}</span>
+          </button>
+        </div>
+      </header>
+
+      {iosWarning && (
+        <p className="rounded-xl bg-[var(--color-warn-bg)] p-3 text-sm font-semibold text-[var(--color-warn)]">
+          On iPhone (iOS 16.4+), push notifications only work after adding this
+          app to your Home Screen.
+        </p>
+      )}
+
+      {pushMessage && (
+        <p className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3 text-sm font-semibold">
+          {pushMessage}
+        </p>
+      )}
+
+      {error && (
+        <p className="rounded-xl bg-[var(--color-warn-bg)] p-4 font-bold text-[var(--color-warn)]">
+          Connection issue: {error}
+        </p>
+      )}
+
+      {latestIncident && (
+        <div className="flex flex-col gap-2">
+          <Timeline incident={latestIncident} />
+          <Link
+            href={`/family/incidents/${latestIncident.id}`}
+            className="text-sm font-bold text-[var(--color-primary)] underline"
+          >
+            Open incident details →
+          </Link>
+        </div>
+      )}
+
+      {data && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-xl font-bold">Medicine &amp; Check-in Status</h2>
+          {data.schedules.map((sched) => (
+            <StatusCard key={sched.id} schedule={sched} />
+          ))}
+        </section>
+      )}
+
+      {toast && (
+        <Toast message={toast} tone="safe" onDismiss={() => setToast(null)} />
+      )}
+    </main>
+  );
+}

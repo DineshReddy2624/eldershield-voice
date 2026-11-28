@@ -1,0 +1,30 @@
+:root {
+  /* Surfaces - calm, warm, high-contrast */
+  --color-bg: #fafaf7;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f0efe9;
+  --color-border: #1e293b;
+
+  /* Text - >= 7:1 contrast against --color-bg and --color-surface */
+  --color-text: #0f172a;
+  --color-text-muted: #334155;
+  --color-text-inverse: #ffffff;
+
+  /* Actions - calm, distinguishable, >= 7:1 contrast with white text */
+  --color-sos: #991b1b;
+  --color-sos-hover: #7f1d1d;
+  --color-primary: #1e3a8a;
+  --color-primary-hover: #172554;
+  --color-safe: #14532d;
+  --color-safe-hover: #052e16;
+  --color-warn: #78350f;
+  --color-warn-bg: #fef3c7;
+
+  /* Elder typography & touch targets */
+  --font-elder-body: 1.75rem; /* 28px */
+  --font-elder-title: 2.25rem; /* 36px */
+  --touch-min-elder: 72px;
+  --touch-sos-min-height: 40vh;
+  --radius-card: 1rem;
+  --radius-button: 1rem;
+}

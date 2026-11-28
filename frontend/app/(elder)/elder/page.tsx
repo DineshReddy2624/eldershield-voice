@@ -1,0 +1,425 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useReducer, useRef } from "react";
+import {
+  Check,
+  Languages,
+  Mic,
+  MicOff,
+  PhoneCall,
+  Pill,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
+import { Countdown } from "@/components/elder/Countdown";
+import { MedicineCard } from "@/components/elder/MedicineCard";
+import { MicButton } from "@/components/elder/MicButton";
+import { SosButton } from "@/components/elder/SosButton";
+import { StateBanner } from "@/components/elder/StateBanner";
+import { BigButton } from "@/components/ui/BigButton";
+import { cancelSos, interpretVoice, triggerSos } from "@/lib/api";
+import {
+  requestWakeLock,
+  speakLine,
+  startVoiceRecording,
+  stopSpeaking,
+  unlockAudioContext,
+  type RecorderHandle,
+} from "@/lib/audio";
+import { elderReducer, initialElderContext } from "@/lib/elderMachine";
+import { getMessages } from "@/lib/i18n";
+import { useElderStore } from "@/lib/store";
+import { useIncidentStream } from "@/lib/useIncidentStream";
+
+export default function ElderMainPage() {
+  const elderId = useElderStore((s) => s.elderId);
+  const language = useElderStore((s) => s.language);
+  const audioUnlocked = useElderStore((s) => s.audioUnlocked);
+  const micPermission = useElderStore((s) => s.micPermission);
+  const demoMode = useElderStore((s) => s.demoMode);
+  const unlockAudio = useElderStore((s) => s.unlockAudio);
+  const setMicPermission = useElderStore((s) => s.setMicPermission);
+
+  const [ctx, dispatch] = useReducer(elderReducer, {
+    ...initialElderContext,
+    language,
+  });
+
+  const recorderRef = useRef<RecorderHandle | null>(null);
+  const sosSentRef = useRef(false);
+  const t = getMessages(language);
+
+  useEffect(() => {
+    dispatch({ type: "SET_LANGUAGE", language });
+  }, [language]);
+
+  // Keep screen awake on the elder screen
+  useEffect(() => {
+    if (!audioUnlocked) return;
+    let release = () => {};
+    requestWakeLock().then((fn) => {
+      release = fn;
+    });
+    return () => release();
+  }, [audioUnlocked]);
+
+  // Detect offline/online transitions so Call 112 is always immediately reachable
+  useEffect(() => {
+    const handleOffline = () => {
+      dispatch({ type: "NETWORK_ERROR", message: t.sosFailed });
+    };
+    const handleOnline = () => {
+      dispatch({ type: "RESET_TO_IDLE" });
+    };
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      handleOffline();
+    }
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [t.sosFailed]);
+
+  // Countdown timer for SOS
+  useEffect(() => {
+    if (ctx.state !== "sos_countdown") {
+      sosSentRef.current = false;
+      return;
+    }
+
+    if (ctx.countdown > 0) {
+      speakLine(String(ctx.countdown), null, language);
+      const timer = setTimeout(() => {
+        dispatch({ type: "TICK_COUNTDOWN" });
+      }, 1000);
+      return () => clearTimeout(timer);
+    }
+
+    if (ctx.countdown === 0 && !sosSentRef.current) {
+      sosSentRef.current = true;
+      triggerSos(elderId, demoMode)
+        .then((incident) => {
+          const firstAlert =
+            incident.events.find((e) => e.contact_name)?.contact_name ??
+            "Family Contact";
+          dispatch({
+            type: "SOS_SENT",
+            incidentId: incident.id,
+            alertedContact: firstAlert,
+          });
+          speakLine(`${t.helpSent}. ${t.alerted}: ${firstAlert}`, null, language);
+        })
+        .catch(() => {
+          dispatch({ type: "SOS_FAILED", message: t.sosFailed });
+          speakLine(t.sosFailed, null, language);
+        });
+    }
+  }, [ctx.state, ctx.countdown, elderId, language, t]);
+
+  // Live SSE stream (with polling fallback) while SOS is active
+  const { data: streamData } = useIncidentStream(
+    elderId,
+    ctx.state === "sos_active" && Boolean(ctx.incidentId)
+  );
+
+  useEffect(() => {
+    if (ctx.state !== "sos_active" || !ctx.incidentId || !streamData) return;
+    const current = streamData.incidents.find((i) => i.id === ctx.incidentId);
+    if (current?.status === "acknowledged") {
+      const who = current.acknowledged_by ?? "Family";
+      dispatch({ type: "SOS_ACKNOWLEDGED", acknowledgedBy: who });
+      speakLine(`${t.acknowledged}: ${who} ${t.isOnTheWay}`, null, language);
+    }
+  }, [ctx.state, ctx.incidentId, streamData, language, t]);
+
+  async function handleStartTap() {
+    unlockAudioContext();
+    unlockAudio();
+    await speakLine(t.ready, null, language);
+  }
+
+  async function handleRequestMic() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((track) => track.stop());
+      setMicPermission("granted");
+      await speakLine(t.ready, null, language);
+    } catch {
+      setMicPermission("denied");
+      await speakLine(t.buttonOnlyNotice, null, language);
+    }
+  }
+
+  async function handleMicPress() {
+    if (ctx.state === "listening") {
+      recorderRef.current?.stop();
+      return;
+    }
+
+    stopSpeaking();
+    dispatch({ type: "TAP_MIC" });
+
+    try {
+      const handle = await startVoiceRecording({ silenceMs: 1500, maxMs: 8000 });
+      recorderRef.current = handle;
+      const clip = await handle.result;
+      recorderRef.current = null;
+      dispatch({ type: "STOP_LISTENING" });
+
+      const result = await interpretVoice(clip.blob, clip.mimeType, language);
+      dispatch({
+        type: "VOICE_RESULT",
+        intent: result.intent,
+        replyText: result.reply_text,
+      });
+      await speakLine(result.reply_text, result.reply_audio, language);
+    } catch {
+      recorderRef.current = null;
+      dispatch({ type: "NETWORK_ERROR", message: t.retry });
+      await speakLine(t.retry, null, language);
+    }
+  }
+
+  function handleSosPress() {
+    stopSpeaking();
+    dispatch({ type: "TAP_SOS", countdownSeconds: demoMode ? 3 : 5 });
+  }
+
+  async function handleCancelSos() {
+    stopSpeaking();
+    if (ctx.incidentId) {
+      cancelSos(ctx.incidentId).catch(() => {});
+    }
+    dispatch({ type: "CANCEL_SOS" });
+    await speakLine(t.ready, null, language);
+  }
+
+  function getBannerText(): string {
+    switch (ctx.state) {
+      case "listening":
+        return t.listening;
+      case "processing":
+        return t.thinking;
+      case "sos_countdown":
+        return `${t.sendingIn} ${ctx.countdown}`;
+      case "sos_active":
+        return `${t.helpSent}. ${t.alerted}: ${ctx.alertedContact ?? ""}`;
+      case "sos_acknowledged":
+        return `${t.acknowledged}: ${ctx.acknowledgedBy ?? ""} ${t.isOnTheWay}`;
+      case "sos_failed":
+        return ctx.errorMessage ?? t.sosFailed;
+      case "medicine_prompt":
+        return t.medicineQuestion;
+      case "checkin_prompt":
+        return t.checkinQuestion;
+      case "confirmed":
+        return ctx.lastSpokenText || t.confirmed;
+      case "retry":
+        return t.retry;
+      case "offline_or_error":
+        return ctx.errorMessage ?? t.sosFailed;
+      default:
+        return t.ready;
+    }
+  }
+
+  // Screen 1: Big Start tap to unlock audio
+  if (!audioUnlocked) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
+        <h1 className="text-[var(--font-elder-title)] font-extrabold">
+          {t.appName}
+        </h1>
+        <p className="text-[var(--font-elder-body)]">{t.startHint}</p>
+        <BigButton
+          icon={<Play className="h-9 w-9" />}
+          label={t.startTap}
+          variant="primary"
+          onClick={handleStartTap}
+        />
+        <Link
+          href="/elder/language"
+          className="flex min-h-[72px] items-center justify-center gap-3 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-4 text-[var(--font-elder-body)] font-bold"
+        >
+          <Languages className="h-8 w-8" aria-hidden="true" />
+          <span>{t.chooseLanguage}</span>
+        </Link>
+      </main>
+    );
+  }
+
+  // Screen 2: Friendly microphone permission screen
+  if (micPermission === "unknown") {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
+        <h1 className="text-[var(--font-elder-title)] font-extrabold">
+          {t.micAskTitle}
+        </h1>
+        <p className="text-[var(--font-elder-body)]">{t.micAskBody}</p>
+        <BigButton
+          icon={<Mic className="h-9 w-9" />}
+          label={t.allowMic}
+          variant="primary"
+          onClick={handleRequestMic}
+        />
+        <BigButton
+          icon={<MicOff className="h-9 w-9" />}
+          label={t.buttonsOnly}
+          variant="neutral"
+          onClick={() => setMicPermission("denied")}
+        />
+      </main>
+    );
+  }
+
+  // Main Elder Screen (one state at a time)
+  return (
+    <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-between gap-5 p-5">
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xl font-bold text-[var(--color-text-muted)]">
+            {t.appName}
+          </span>
+          <Link
+            href="/elder/language"
+            className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2 text-lg font-bold"
+          >
+            <Languages className="h-5 w-5" aria-hidden="true" />
+            <span>{language.toUpperCase()}</span>
+          </Link>
+        </div>
+
+        <StateBanner state={ctx.state} text={getBannerText()} />
+      </div>
+
+      {ctx.state === "sos_countdown" && (
+        <Countdown
+          seconds={ctx.countdown}
+          promptText={t.sendingIn}
+          cancelLabel={t.cancel}
+          onCancel={handleCancelSos}
+        />
+      )}
+
+      {ctx.state === "sos_active" && (
+        <div className="flex flex-col gap-4">
+          <BigButton
+            icon={<RotateCcw className="h-8 w-8" />}
+            label={t.cancel}
+            variant="neutral"
+            onClick={handleCancelSos}
+          />
+        </div>
+      )}
+
+      {ctx.state === "sos_acknowledged" && (
+        <BigButton
+          icon={<Check className="h-8 w-8" />}
+          label={t.backToHome}
+          variant="safe"
+          onClick={() => dispatch({ type: "RESET_TO_IDLE" })}
+        />
+      )}
+
+      {(ctx.state === "sos_failed" || ctx.state === "offline_or_error") && (
+        <div className="flex flex-col gap-4">
+          <a
+            href="tel:112"
+            className="flex min-h-[96px] w-full items-center justify-center gap-4 rounded-2xl bg-[var(--color-sos)] px-6 py-5 text-[var(--font-elder-title)] font-extrabold text-white"
+          >
+            <PhoneCall className="h-10 w-10" aria-hidden="true" />
+            <span>{t.call112}</span>
+          </a>
+          <BigButton
+            icon={<RotateCcw className="h-8 w-8" />}
+            label={t.backToHome}
+            variant="neutral"
+            onClick={() => dispatch({ type: "RESET_TO_IDLE" })}
+          />
+        </div>
+      )}
+
+      {ctx.state === "medicine_prompt" && (
+        <MedicineCard
+          question={t.medicineQuestion}
+          label={ctx.scheduleLabel ?? ""}
+          takenText={t.taken}
+          laterText={t.later}
+          onTaken={() => {
+            dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+            speakLine(t.confirmed, null, language);
+          }}
+          onLater={() => {
+            dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+            speakLine(t.confirmed, null, language);
+          }}
+        />
+      )}
+
+      {ctx.state === "checkin_prompt" && (
+        <BigButton
+          icon={<ShieldCheck className="h-9 w-9" />}
+          label={t.safe}
+          variant="safe"
+          onClick={() => {
+            dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+            speakLine(t.confirmed, null, language);
+          }}
+        />
+      )}
+
+      {(ctx.state === "idle" ||
+        ctx.state === "listening" ||
+        ctx.state === "processing" ||
+        ctx.state === "retry" ||
+        ctx.state === "confirmed") && (
+        <div className="flex flex-col gap-4">
+          <SosButton label={t.sos} onPress={handleSosPress} />
+
+          {micPermission === "granted" && (
+            <MicButton
+              label={ctx.state === "listening" ? t.listening : t.speak}
+              isListening={ctx.state === "listening"}
+              disabled={ctx.state === "processing"}
+              onPress={handleMicPress}
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <BigButton
+              icon={<ShieldCheck className="h-7 w-7" />}
+              label={t.safe}
+              variant="safe"
+              onClick={() => {
+                dispatch({
+                  type: "SHOW_CHECKIN",
+                  scheduleId: "sched-2",
+                  label: t.checkinQuestion,
+                });
+                speakLine(t.checkinQuestion, null, language);
+              }}
+            />
+            <BigButton
+              icon={<Pill className="h-7 w-7" />}
+              label={t.testMedicine}
+              variant="neutral"
+              onClick={() => {
+                dispatch({
+                  type: "SHOW_MEDICINE",
+                  scheduleId: "sched-1",
+                  label: "Morning Tablet",
+                });
+                speakLine(t.medicineQuestion, null, language);
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
