@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     # CORS configuration
     cors_origins: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173"
 
+    # Authentication configuration (demo default provided so app starts without .env)
+    jwt_secret_key: str = "eldershield-demo-secret-change-in-production"
+    jwt_expire_minutes: int = 60
+
     # Optional external integration keys (never mandatory for startup)
     openai_api_key: str = ""
     gemini_api_key: str = ""

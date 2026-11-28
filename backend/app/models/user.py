@@ -16,6 +16,8 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="elder")
     preferred_language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
     phone_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)

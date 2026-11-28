@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Dict, Generator, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -161,12 +161,36 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def _ensure_user_auth_columns() -> None:
+    """Safely add auth columns to an existing `users` table if created prior to auth setup."""
+    inspector = inspect(engine)
+    if "users" not in inspector.get_table_names():
+        return
+
+    existing_columns = {col["name"] for col in inspector.get_columns("users")}
+    statements = []
+    if "email" not in existing_columns:
+        statements.append("ALTER TABLE users ADD COLUMN email VARCHAR(255)")
+    if "hashed_password" not in existing_columns:
+        statements.append("ALTER TABLE users ADD COLUMN hashed_password VARCHAR(255)")
+
+    if not statements:
+        return
+
+    with engine.begin() as conn:
+        for stmt in statements:
+            conn.execute(text(stmt))
+        if "email" not in existing_columns:
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
+
+
 def init_db() -> None:
     """Initialize database tables and seed minimal demo records if empty."""
     from app.models.demo import DemoProfile  # noqa: F401
     from app.models.user import User  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_user_auth_columns()
 
     with SessionLocal() as db:
         existing_count = db.query(DemoProfile).count()
