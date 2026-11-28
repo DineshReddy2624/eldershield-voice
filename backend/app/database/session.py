@@ -115,12 +115,20 @@ def create_database_engine(settings: Settings) -> Tuple[Engine, str]:
             logger.info("Connected to PostgreSQL database successfully (mode=postgresql).")
             return pg_engine, "postgresql"
         except Exception as exc:
+            hint = ""
+            if ".supabase.co" in db_url and "pooler.supabase.com" not in db_url:
+                hint = (
+                    " Direct Supabase host (db.<ref>.supabase.co) is IPv6-only and "
+                    "unreachable from IPv4 hosts like Render; use the Supabase Session Pooler URI "
+                    "(aws-0-<region>.pooler.supabase.com:5432) instead."
+                )
             logger.error(
-                "PostgreSQL connection failed in strict 'postgresql' mode (%s).",
+                "PostgreSQL connection failed in strict 'postgresql' mode (%s).%s",
                 type(exc).__name__,
+                hint,
             )
             raise RuntimeError(
-                f"PostgreSQL connection failed ({type(exc).__name__}). Verify DATABASE_URL, SSL, and network access."
+                f"PostgreSQL connection failed ({type(exc).__name__}).{hint} Verify DATABASE_URL, SSL, and network access."
             ) from exc
 
     if mode == "auto" and db_url:
