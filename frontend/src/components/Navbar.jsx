@@ -1,15 +1,23 @@
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 
 export default function Navbar({ isDemoMode = true }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const { currentLanguage } = useLanguage();
+  const { user, isAuthenticated, logout } = useAuth();
 
   const navItems = [
     { path: '/', label: 'Home' },
     { path: '/elder', label: currentLanguage.elderTab },
     { path: '/family', label: currentLanguage.familyTab },
   ];
+
+  function handleLogout() {
+    logout();
+    navigate('/login');
+  }
 
   return (
     <header className="border-b-2 border-slate-200 bg-white">
@@ -48,14 +56,17 @@ export default function Navbar({ isDemoMode = true }) {
           )}
         </div>
 
-        <nav aria-label="Primary navigation" className="flex flex-wrap gap-2">
+        <nav
+          aria-label="Primary navigation"
+          className="flex flex-wrap items-center gap-2"
+        >
           {navItems.map((item) => {
             const isActive = location.pathname === item.path;
             return (
               <Link
                 key={item.path}
                 to={item.path}
-                className={`inline-flex min-h-[48px] items-center rounded-xl px-5 py-2.5 text-base font-bold transition-colors ${
+                className={`inline-flex min-h-[48px] items-center rounded-xl px-4 py-2.5 text-base font-bold transition-colors ${
                   isActive
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'border-2 border-slate-200 bg-slate-50 text-slate-900 hover:border-blue-500 hover:bg-blue-50'
@@ -65,6 +76,44 @@ export default function Navbar({ isDemoMode = true }) {
               </Link>
             );
           })}
+
+          {isAuthenticated ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex min-h-[48px] items-center rounded-xl border-2 border-blue-200 bg-blue-50 px-4 py-2 text-base font-bold text-blue-950">
+                {user.full_name} ({user.role.toUpperCase()})
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex min-h-[48px] items-center rounded-xl border-2 border-slate-300 bg-white px-4 py-2.5 text-base font-bold text-slate-900 hover:border-purple-600 hover:bg-purple-50 cursor-pointer"
+              >
+                Logout
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to="/login"
+                className={`inline-flex min-h-[48px] items-center rounded-xl px-4 py-2.5 text-base font-bold transition-colors ${
+                  location.pathname === '/login'
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : 'border-2 border-purple-300 bg-purple-50 text-purple-950 hover:bg-purple-100'
+                }`}
+              >
+                Sign In
+              </Link>
+              <Link
+                to="/register"
+                className={`inline-flex min-h-[48px] items-center rounded-xl px-4 py-2.5 text-base font-bold transition-colors ${
+                  location.pathname === '/register'
+                    ? 'bg-purple-700 text-white shadow-sm'
+                    : 'bg-gradient-to-r from-blue-600 to-purple-600 text-white hover:opacity-95'
+                }`}
+              >
+                Register
+              </Link>
+            </div>
+          )}
         </nav>
       </div>
     </header>
