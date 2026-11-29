@@ -72,7 +72,9 @@ export function useIncidentStream(
         return;
       }
 
-      es = new EventSource(`${API_BASE}/stream/${elderId}`);
+      es = new EventSource(`${API_BASE}/api/stream/${elderId}`, {
+        withCredentials: true,
+      });
 
       es.onopen = () => {
         if (cancelled) return;

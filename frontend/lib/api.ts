@@ -308,6 +308,7 @@ export function createElderSchedule(
       method: "POST",
       body: JSON.stringify({
         kind: payload.type === "medicine" ? "MEDICINE" : "CHECKIN",
+        medicine_name: payload.type === "medicine" ? payload.label : undefined,
         scheduled_time: payload.time_of_day,
         timezone: "Asia/Kolkata",
         enabled: true,

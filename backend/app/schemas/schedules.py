@@ -14,6 +14,8 @@ class ScheduleCreateRequest(BaseModel):
 
     kind: ScheduleKind
     medicine_id: Optional[int] = Field(default=None, ge=1)
+    medicine_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    dosage_label: str = Field(default="", max_length=120)
     scheduled_time: str = Field(..., min_length=5, max_length=5, examples=["08:00"])
     timezone: str = Field(default="Asia/Kolkata", min_length=1, max_length=64)
     enabled: bool = True
@@ -30,8 +32,8 @@ class ScheduleCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def check_medicine_binding(self) -> "ScheduleCreateRequest":
-        if self.kind == ScheduleKind.MEDICINE and self.medicine_id is None:
-            raise ValueError("medicine_id is required when schedule kind is MEDICINE.")
+        if self.kind == ScheduleKind.MEDICINE and self.medicine_id is None and not (self.medicine_name and self.medicine_name.strip()):
+            raise ValueError("medicine_id or medicine_name is required when schedule kind is MEDICINE.")
         if self.kind == ScheduleKind.CHECKIN and self.medicine_id is not None:
             raise ValueError("medicine_id must be omitted when schedule kind is CHECKIN.")
         return self

@@ -84,6 +84,12 @@ export default function FamilyDashboardPage() {
         listElderDevices(numericElderId).catch(() => []),
       ]);
       setElders(elderList);
+      if (
+        elderList.length > 0 &&
+        !elderList.some((e) => e.id === numericElderId)
+      ) {
+        setElder(String(elderList[0].id), elderList[0].display_name, elderList[0].language);
+      }
       setPendingPairings(pending);
       setDevices(devList);
     } catch {

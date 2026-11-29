@@ -41,25 +41,44 @@ def create_elder_schedule(
     """Create a MEDICINE or CHECKIN schedule after validating timezone and medicine ownership."""
     validated_tz = _ensure_valid_timezone(payload.timezone)
 
+    resolved_medicine_id = payload.medicine_id
     if payload.kind == ScheduleKind.MEDICINE:
-        if payload.medicine_id is None:
-            raise AppError(
-                422,
-                "MEDICINE_ID_REQUIRED",
-                "medicine_id is required for MEDICINE schedules.",
+        if resolved_medicine_id is None:
+            med_name = (payload.medicine_name or "").strip()
+            if not med_name:
+                raise AppError(
+                    422,
+                    "MEDICINE_ID_REQUIRED",
+                    "medicine_id or medicine_name is required for MEDICINE schedules.",
+                )
+            existing_med = (
+                db.query(Medicine)
+                .filter(Medicine.elder_id == elder.id, Medicine.name == med_name)
+                .first()
             )
-        medicine = (
-            db.query(Medicine).filter(Medicine.id == payload.medicine_id).first()
-        )
-        if medicine is None:
-            raise AppError(404, "MEDICINE_NOT_FOUND", "Medicine not found.")
-        if medicine.elder_id != elder.id:
-            raise AppError(
-                400,
-                "MEDICINE_ELDER_MISMATCH",
-                "Medicine does not belong to the specified elder.",
+            if existing_med is None:
+                existing_med = Medicine(
+                    elder_id=elder.id,
+                    name=med_name,
+                    dosage_label=payload.dosage_label.strip(),
+                    active=True,
+                )
+                db.add(existing_med)
+                db.flush()
+            resolved_medicine_id = existing_med.id
+        else:
+            medicine = (
+                db.query(Medicine).filter(Medicine.id == resolved_medicine_id).first()
             )
-    elif payload.medicine_id is not None:
+            if medicine is None:
+                raise AppError(404, "MEDICINE_NOT_FOUND", "Medicine not found.")
+            if medicine.elder_id != elder.id:
+                raise AppError(
+                    400,
+                    "MEDICINE_ELDER_MISMATCH",
+                    "Medicine does not belong to the specified elder.",
+                )
+    elif resolved_medicine_id is not None:
         raise AppError(
             422,
             "MEDICINE_ID_FORBIDDEN",
@@ -69,7 +88,7 @@ def create_elder_schedule(
     schedule = Schedule(
         elder_id=elder.id,
         kind=payload.kind,
-        medicine_id=payload.medicine_id,
+        medicine_id=resolved_medicine_id,
         scheduled_time=payload.scheduled_time,
         timezone=validated_tz,
         enabled=payload.enabled,
