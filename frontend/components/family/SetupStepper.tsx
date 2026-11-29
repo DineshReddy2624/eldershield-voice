@@ -1,14 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, ShieldCheck, ShieldOff } from "lucide-react";
 import { BigButton } from "@/components/ui/BigButton";
 import { Toast } from "@/components/ui/Toast";
 import {
   createElder,
   createElderSchedule,
+  listElders,
   saveElderContacts,
+  updateElder,
+  type BackendElder,
 } from "@/lib/api";
 import type { LanguageCode } from "@/lib/api-types";
 import { useElderStore } from "@/lib/store";
@@ -16,16 +19,18 @@ import { ContactList, type DraftContact } from "./ContactList";
 
 export function SetupStepper() {
   const setElder = useElderStore((s) => s.setElder);
+  const adultToken = useElderStore((s) => s.adultToken);
 
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
-  const [elderId, setElderId] = useState("elder-1");
-  const [elderName, setElderName] = useState("Lakshmi Devi");
+  const [existingElders, setExistingElders] = useState<BackendElder[]>([]);
+  const [createNewMode, setCreateNewMode] = useState(false);
+  const [elderId, setElderId] = useState("");
+  const [elderName, setElderName] = useState("");
   const [language, setLanguage] = useState<LanguageCode>("te");
   const [contacts, setContacts] = useState<DraftContact[]>([
-    { name: "Ravi (Son)", phone: "+919876543210", priority: 1 },
-    { name: "Anitha (Daughter)", phone: "+919876543211", priority: 2 },
+    { name: "", phone: "", priority: 1 },
   ]);
-  const [medLabel, setMedLabel] = useState("Morning Blood Pressure Tablet");
+  const [medLabel, setMedLabel] = useState("");
   const [medTime, setMedTime] = useState("08:30");
   const [checkinTime, setCheckinTime] = useState("14:00");
   const [consentGiven, setConsentGiven] = useState(true);
@@ -36,7 +41,41 @@ export function SetupStepper() {
     null
   );
 
+  useEffect(() => {
+    if (!adultToken) return;
+    listElders()
+      .then((list) => {
+        setExistingElders(list);
+        if (list.length > 0) {
+          setElderId(String(list[0].id));
+          setElderName(list[0].display_name);
+          setLanguage(list[0].language);
+          setCreateNewMode(false);
+        } else {
+          setCreateNewMode(true);
+        }
+      })
+      .catch(() => {});
+  }, [adultToken]);
+
   async function handleStep1() {
+    if (!createNewMode && elderId) {
+      setBusy(true);
+      try {
+        const updated = await updateElder(elderId, {
+          language,
+          sharing_enabled: sharingEnabled,
+        });
+        setElder(String(updated.id), updated.display_name, updated.language);
+        setStep(2);
+      } catch {
+        setToast({ msg: "Could not update elder details.", tone: "warn" });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (!elderName.trim()) {
       setToast({ msg: "Please enter the elder's name.", tone: "warn" });
       return;
@@ -128,15 +167,69 @@ export function SetupStepper() {
       {step === 1 && (
         <section className="flex flex-col gap-5 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-5">
           <h2 className="text-2xl font-extrabold">Elder Profile &amp; Language</h2>
-          <label className="flex flex-col gap-2">
-            <span className="text-lg font-bold">Elder&apos;s Name</span>
-            <input
-              type="text"
-              value={elderName}
-              onChange={(e) => setElderName(e.target.value)}
-              className="min-h-[56px] rounded-xl border-2 border-[var(--color-border)] px-4 text-xl font-semibold"
-            />
-          </label>
+          {!createNewMode && existingElders.length === 1 && (
+            <div className="flex items-center justify-between rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-3">
+              <div>
+                <p className="text-xs font-bold text-[var(--color-text-muted)]">Selected Elder</p>
+                <p className="text-xl font-extrabold">{existingElders[0].display_name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateNewMode(true);
+                  setElderId("");
+                  setElderName("");
+                }}
+                className="rounded-lg border border-[var(--color-border)] bg-white px-3 py-1.5 text-xs font-bold"
+              >
+                + New Elder
+              </button>
+            </div>
+          )}
+
+          {!createNewMode && existingElders.length > 1 && (
+            <label className="flex flex-col gap-2">
+              <span className="text-lg font-bold">Select Elder</span>
+              <select
+                value={elderId}
+                onChange={(e) => {
+                  if (e.target.value === "__new__") {
+                    setCreateNewMode(true);
+                    setElderId("");
+                    setElderName("");
+                    return;
+                  }
+                  const chosen = existingElders.find((x) => String(x.id) === e.target.value);
+                  if (chosen) {
+                    setElderId(String(chosen.id));
+                    setElderName(chosen.display_name);
+                    setLanguage(chosen.language);
+                  }
+                }}
+                className="min-h-[56px] rounded-xl border-2 border-[var(--color-border)] bg-white px-4 text-xl font-semibold"
+              >
+                {existingElders.map((item) => (
+                  <option key={item.id} value={String(item.id)}>
+                    {item.display_name}
+                  </option>
+                ))}
+                <option value="__new__">+ Create New Elder</option>
+              </select>
+            </label>
+          )}
+
+          {(createNewMode || existingElders.length === 0) && (
+            <label className="flex flex-col gap-2">
+              <span className="text-lg font-bold">Elder&apos;s Name</span>
+              <input
+                type="text"
+                placeholder="e.g., Lakshmi Devi"
+                value={elderName}
+                onChange={(e) => setElderName(e.target.value)}
+                className="min-h-[56px] rounded-xl border-2 border-[var(--color-border)] px-4 text-xl font-semibold"
+              />
+            </label>
+          )}
           <label className="flex flex-col gap-2">
             <span className="text-lg font-bold">Preferred Language</span>
             <select

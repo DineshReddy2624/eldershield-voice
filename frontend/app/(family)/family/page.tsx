@@ -177,6 +177,7 @@ export default function FamilyDashboardPage() {
   async function handleLogout() {
     await logoutAdult().catch(() => {});
     clearAdultSession();
+    window.location.href = "/family/auth";
   }
 
   return (
@@ -215,10 +216,10 @@ export default function FamilyDashboardPage() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+                className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--color-warn-bg)] px-3 py-2 text-sm font-bold text-[var(--color-warn)]"
               >
                 <LogOut className="h-4 w-4" aria-hidden="true" />
-                <span>Sign Out</span>
+                <span>Logout</span>
               </button>
             </>
           ) : (
