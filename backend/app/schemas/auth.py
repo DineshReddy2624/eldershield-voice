@@ -140,8 +140,8 @@ class AdultProfileUpdateRequest(BaseModel):
     preferred_language: Literal["te", "hi", "ta", "en"] = "en"
     relationship_to_elder: str = Field(..., min_length=2, max_length=64)
     address: Optional[str] = Field(default=None, max_length=255)
-    emergency_contact_name: str = Field(..., min_length=2, max_length=120)
-    emergency_contact_phone: str = Field(..., min_length=7, max_length=32)
+    emergency_contact_name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    emergency_contact_phone: Optional[str] = Field(default=None, min_length=7, max_length=32)
 
     @field_validator(
         "full_name",
@@ -151,7 +151,9 @@ class AdultProfileUpdateRequest(BaseModel):
         "emergency_contact_phone",
     )
     @classmethod
-    def strip_required(cls, value: str) -> str:
+    def strip_required(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("Field cannot be blank.")

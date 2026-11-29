@@ -3,6 +3,7 @@
 from typing import List
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
@@ -182,7 +183,23 @@ def create_elder_schedule(
         enabled=payload.enabled,
     )
     db.add(schedule)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        winner = (
+            db.query(Schedule)
+            .filter(
+                Schedule.elder_id == elder.id,
+                Schedule.kind == payload.kind,
+                Schedule.medicine_id == resolved_medicine_id,
+                Schedule.scheduled_time == payload.scheduled_time,
+            )
+            .first()
+        )
+        if winner is not None:
+            return ScheduleResponse.model_validate(winner)
+        raise
     db.refresh(schedule)
     return ScheduleResponse.model_validate(schedule)
 

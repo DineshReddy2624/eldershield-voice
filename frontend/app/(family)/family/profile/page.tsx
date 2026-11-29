@@ -22,8 +22,6 @@ export default function AdultProfilePage() {
   );
   const [relationship, setRelationship] = useState(adultUser?.relationship_to_elder ?? "");
   const [address, setAddress] = useState(adultUser?.address ?? "");
-  const [emgName, setEmgName] = useState(adultUser?.emergency_contact_name ?? "");
-  const [emgPhone, setEmgPhone] = useState(adultUser?.emergency_contact_phone ?? "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -42,8 +40,6 @@ export default function AdultProfilePage() {
         preferred_language: language,
         relationship_to_elder: relationship,
         address: address || undefined,
-        emergency_contact_name: emgName,
-        emergency_contact_phone: emgPhone,
       });
       setAdultSession(adultToken, updated);
       router.push("/family");
@@ -89,14 +85,13 @@ export default function AdultProfilePage() {
           <span className="text-sm font-bold">Address (Optional)</span>
           <input value={address} onChange={(e) => setAddress(e.target.value)} className="rounded-xl border border-[var(--color-border)] px-3 py-2" />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-bold">Emergency Contact Name</span>
-          <input required value={emgName} onChange={(e) => setEmgName(e.target.value)} className="rounded-xl border border-[var(--color-border)] px-3 py-2" />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-bold">Emergency Contact Phone</span>
-          <input required value={emgPhone} onChange={(e) => setEmgPhone(e.target.value)} className="rounded-xl border border-[var(--color-border)] px-3 py-2" />
-        </label>
+        <p className="rounded-xl bg-[var(--color-surface-muted)] p-3 text-xs font-semibold text-[var(--color-text-muted)]">
+          Elder emergency &amp; family contacts are configured once in{" "}
+          <Link href="/family/setup" className="text-[var(--color-primary)] underline">
+            Setup
+          </Link>
+          .
+        </p>
         {error && <p className="rounded-lg bg-[var(--color-warn-bg)] p-3 text-sm font-bold text-[var(--color-warn)]">{error}</p>}
         <button type="submit" disabled={saving} className="flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-3 font-bold text-white">
           <Save className="h-4 w-4" />

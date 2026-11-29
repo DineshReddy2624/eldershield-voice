@@ -53,6 +53,7 @@ export default function ElderMainPage() {
   const audioUnlocked = useElderStore((s) => s.audioUnlocked);
   const micPermission = useElderStore((s) => s.micPermission);
   const demoMode = useElderStore((s) => s.demoMode);
+  const setDemoMode = useElderStore((s) => s.setDemoMode);
   const elderDeviceToken = useElderStore((s) => s.elderDeviceToken);
   const clearElderDeviceSession = useElderStore((s) => s.clearElderDeviceSession);
   const setElder = useElderStore((s) => s.setElder);
@@ -110,6 +111,9 @@ export default function ElderMainPage() {
   }, [elderDeviceToken, setElder, clearElderDeviceSession]);
 
   const refreshElderScheduleData = async () => {
+    if ((!elderDeviceToken && !demoMode) || !elderId) {
+      return;
+    }
     try {
       const [meds, scheds, chk] = await Promise.all([
         getElderMedicines(elderId).catch(() => ({ items: [] })),
@@ -212,7 +216,7 @@ export default function ElderMainPage() {
     const timer = setInterval(refreshElderScheduleData, 3000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [elderId, elderDeviceToken, ctx.state, language]);
+  }, [elderId, elderDeviceToken, demoMode, ctx.state, language]);
 
   const recorderRef = useRef<RecorderHandle | null>(null);
   const sosSentRef = useRef(false);
@@ -398,6 +402,33 @@ export default function ElderMainPage() {
       default:
         return t.ready;
     }
+  }
+
+  // Gate: unpaired device outside explicit Demo Mode cannot access any elder profile
+  if (!elderDeviceToken && !demoMode) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
+        <h1 className="text-[var(--font-elder-title)] font-extrabold">
+          {t.appName}
+        </h1>
+        <p className="text-[var(--font-elder-body)]">
+          This phone is not paired with an elder profile yet. Please pair it using your family&apos;s QR code or pairing code.
+        </p>
+        <Link
+          href="/elder/pair"
+          className="flex min-h-[72px] items-center justify-center gap-3 rounded-2xl bg-[var(--color-primary)] px-6 py-4 text-[var(--font-elder-body)] font-bold text-white"
+        >
+          Pair Elder Device
+        </Link>
+        <button
+          type="button"
+          onClick={() => setDemoMode(true)}
+          className="flex min-h-[64px] items-center justify-center rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-3 text-base font-bold"
+        >
+          Enable Demo Mode
+        </button>
+      </main>
+    );
   }
 
   // Screen 1: Big Start tap to unlock audio

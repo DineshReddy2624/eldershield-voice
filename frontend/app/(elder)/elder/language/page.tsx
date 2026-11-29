@@ -30,10 +30,12 @@ export default function ElderLanguagePage() {
     setLanguage(lang);
     const nextT = getMessages(lang);
     await speakLine(nextT.ready, null, lang);
-    try {
-      await setElderLanguage(elderId, lang);
-    } catch {
-      // Keep local selection even if offline
+    if (elderId) {
+      try {
+        await setElderLanguage(elderId, lang);
+      } catch {
+        // Keep local selection even if offline
+      }
     }
     router.push("/elder");
   }

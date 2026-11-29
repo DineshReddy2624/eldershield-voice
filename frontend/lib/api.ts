@@ -227,8 +227,8 @@ export function updateAdultProfile(payload: {
   preferred_language: LanguageCode;
   relationship_to_elder: string;
   address?: string;
-  emergency_contact_name: string;
-  emergency_contact_phone: string;
+  emergency_contact_name?: string;
+  emergency_contact_phone?: string;
 }) {
   return apiFetch<AdultUserSummary>(
     "/api/adult/profile",
@@ -281,6 +281,11 @@ export function updateElder(
     { method: "PUT", body: JSON.stringify(payload) },
     "adult"
   );
+}
+
+export function listElderContacts(elderId: string | number) {
+  const numericId = String(elderId).replace(/\D/g, "") || "1";
+  return apiFetch<Contact[]>(`/api/elders/${numericId}/contacts`, undefined, "adult");
 }
 
 export function saveElderContacts(

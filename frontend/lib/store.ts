@@ -50,8 +50,8 @@ interface ElderStore {
 export const useElderStore = create<ElderStore>()(
   persist(
     (set) => ({
-      elderId: "1",
-      elderName: "Lakshmi Devi",
+      elderId: "",
+      elderName: "",
       language: "te",
       audioUnlocked: false,
       micPermission: "unknown",
@@ -71,7 +71,20 @@ export const useElderStore = create<ElderStore>()(
       setLanguage: (language) => set({ language }),
       unlockAudio: () => set({ audioUnlocked: true }),
       setMicPermission: (micPermission) => set({ micPermission }),
-      setDemoMode: (demoMode) => set({ demoMode }),
+      setDemoMode: (demoMode) =>
+        set((state) => ({
+          demoMode,
+          elderId: demoMode
+            ? state.elderId || "1"
+            : state.elderDeviceToken
+              ? state.elderId
+              : "",
+          elderName: demoMode
+            ? state.elderName || "Lakshmi Devi"
+            : state.elderDeviceToken
+              ? state.elderName
+              : "",
+        })),
       setAdultSession: (adultToken, adultUser) => set({ adultToken, adultUser }),
       clearAdultSession: () => set({ adultToken: null, adultUser: null }),
       setElderDeviceSession: (
@@ -89,10 +102,12 @@ export const useElderStore = create<ElderStore>()(
           language: language ?? state.language,
         })),
       clearElderDeviceSession: () =>
-        set({
+        set((state) => ({
           elderDeviceToken: null,
           elderRefreshToken: null,
-        }),
+          elderId: state.demoMode ? "1" : "",
+          elderName: state.demoMode ? "Lakshmi Devi" : "",
+        })),
     }),
     {
       name: "eldershield-elder-store",

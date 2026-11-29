@@ -348,8 +348,10 @@ def update_adult_profile(
     user.preferred_language = payload.preferred_language
     user.relationship_to_elder = payload.relationship_to_elder
     user.address = payload.address.strip() if payload.address else None
-    user.emergency_contact_name = payload.emergency_contact_name
-    user.emergency_contact_phone = payload.emergency_contact_phone
+    if payload.emergency_contact_name is not None:
+        user.emergency_contact_name = payload.emergency_contact_name
+    if payload.emergency_contact_phone is not None:
+        user.emergency_contact_phone = payload.emergency_contact_phone
     user.profile_completed = True
     record_audit_log(
         db,

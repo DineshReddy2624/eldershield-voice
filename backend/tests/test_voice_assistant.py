@@ -213,18 +213,17 @@ def test_idempotent_schedule_creation_and_deduplication(db_session: Session) -> 
     )
     assert checkin_count == 1
 
-    # Even if duplicates exist in DB directly, deduplicate_schedules removes extras
-    db_session.add(Schedule(elder_id=1, kind=ScheduleKind.CHECKIN, scheduled_time="21:15", enabled=True))
+    # DB-level unique index prevents duplicate CHECKIN slots directly
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
     db_session.add(Schedule(elder_id=1, kind=ScheduleKind.CHECKIN, scheduled_time="21:15", enabled=True))
     db_session.commit()
-    removed = deduplicate_schedules(db_session)
-    assert removed >= 1
-    assert (
-        db_session.query(Schedule)
-        .filter(Schedule.elder_id == 1, Schedule.kind == ScheduleKind.CHECKIN, Schedule.scheduled_time == "21:15")
-        .count()
-        == 1
-    )
+    db_session.add(Schedule(elder_id=1, kind=ScheduleKind.CHECKIN, scheduled_time="21:15", enabled=True))
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+    assert deduplicate_schedules(db_session) == 0
 
 
 def test_medicine_delivery_telemetry_voice_touch_and_missed(

@@ -30,6 +30,7 @@ import {
   approvePairing,
   createElder,
   createPairingSession,
+  listElderContacts,
   listElderDevices,
   listElders,
   listPendingPairings,
@@ -42,6 +43,7 @@ import {
   type PairingCreateResponse,
   type PairingPendingItem,
 } from "@/lib/api";
+import type { Contact } from "@/lib/api-types";
 import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
 import { useElderStore } from "@/lib/store";
 import { useIncidentStream } from "@/lib/useIncidentStream";
@@ -63,6 +65,7 @@ export default function FamilyDashboardPage() {
   const [toast, setToast] = useState<string | null>(null);
 
   const [elders, setElders] = useState<BackendElder[]>([]);
+  const [contacts, setContacts] = useState<Contact[]>([]);
   const [pendingPairings, setPendingPairings] = useState<PairingPendingItem[]>([]);
   const [devices, setDevices] = useState<ElderDeviceInfo[]>([]);
   const [qrPairing, setQrPairing] = useState<PairingCreateResponse | null>(null);
@@ -78,20 +81,25 @@ export default function FamilyDashboardPage() {
   const loadAdultResources = useCallback(async () => {
     if (!adultToken) return;
     try {
-      const [elderList, pending, devList] = await Promise.all([
+      const [elderList, pending, devList, contactList] = await Promise.all([
         listElders(),
         listPendingPairings(),
         listElderDevices(numericElderId).catch(() => []),
+        listElderContacts(numericElderId).catch(() => []),
       ]);
-      setElders(elderList);
+      const uniqueElders = Array.from(
+        new Map(elderList.map((item) => [item.id, item])).values()
+      );
+      setElders(uniqueElders);
       if (
-        elderList.length > 0 &&
-        !elderList.some((e) => e.id === numericElderId)
+        uniqueElders.length > 0 &&
+        !uniqueElders.some((e) => e.id === numericElderId)
       ) {
-        setElder(String(elderList[0].id), elderList[0].display_name, elderList[0].language);
+        setElder(String(uniqueElders[0].id), uniqueElders[0].display_name, uniqueElders[0].language);
       }
       setPendingPairings(pending);
       setDevices(devList);
+      setContacts(contactList);
     } catch {
       // Ignore transient errors during polling
     }
@@ -479,6 +487,39 @@ export default function FamilyDashboardPage() {
               ))}
             </div>
           )}
+
+          <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-[var(--color-text-muted)]">
+                Emergency &amp; Family Contacts
+              </h3>
+              <Link
+                href="/family/setup"
+                className="text-xs font-bold text-[var(--color-primary)] underline"
+              >
+                Edit in Setup
+              </Link>
+            </div>
+            {contacts.length === 0 ? (
+              <p className="text-xs text-[var(--color-text-muted)]">
+                No emergency contacts saved yet. Configure them in Setup.
+              </p>
+            ) : (
+              contacts.map((c) => (
+                <div
+                  key={c.id}
+                  className="flex items-center justify-between rounded-xl border border-[var(--color-border)] px-3 py-2 text-sm"
+                >
+                  <div>
+                    <span className="font-bold">{c.name}</span>
+                  </div>
+                  <span className="font-mono text-xs text-[var(--color-text-muted)]">
+                    Priority {c.priority} · {c.phone}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
         </section>
       )}
 
