@@ -611,6 +611,11 @@ export default function ElderMainPage() {
                 const med = s.medicine_id
                   ? realMedicines.find((m) => m.id === s.medicine_id)
                   : undefined;
+                const rowStatus =
+                  s.kind === "MEDICINE"
+                    ? (s.today_status ?? "PENDING")
+                    : (s.today_status ?? checkinStatus);
+                const rowLogId = s.active_log_id ?? undefined;
                 return (
                   <div
                     key={s.id}
@@ -618,18 +623,18 @@ export default function ElderMainPage() {
                   >
                     <div>
                       <p className="font-bold">
-                        {s.kind === "MEDICINE" ? (med?.name ?? "Medicine") : "Daily Safety Check-in"}
+                        {s.kind === "MEDICINE" ? (s.medicine_name ?? med?.name ?? "Medicine") : "Daily Safety Check-in"}
                       </p>
                       <p className="text-sm text-[var(--color-text-muted)]">
-                        {s.scheduled_time} · {s.kind === "MEDICINE" ? (med?.today_status ?? "PENDING") : checkinStatus}
+                        {s.scheduled_time} · {rowStatus}
                       </p>
                     </div>
-                    {s.kind === "MEDICINE" && med?.active_log_id && med.today_status === "PENDING" && (
+                    {s.kind === "MEDICINE" && rowLogId != null && rowStatus === "PENDING" && (
                       <div className="flex gap-2">
                         <button
                           type="button"
                           onClick={async () => {
-                            await respondElderMedicine(med.active_log_id!, "TAKEN");
+                            await respondElderMedicine(rowLogId, "TAKEN", "touch");
                             await speakLine(t.confirmed, null, language);
                             refreshElderScheduleData();
                           }}
@@ -640,7 +645,7 @@ export default function ElderMainPage() {
                         <button
                           type="button"
                           onClick={async () => {
-                            await respondElderMedicine(med.active_log_id!, "LATER");
+                            await respondElderMedicine(rowLogId, "LATER", "touch");
                             await speakLine(t.confirmed, null, language);
                             refreshElderScheduleData();
                           }}

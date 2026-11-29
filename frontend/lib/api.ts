@@ -421,9 +421,17 @@ export interface BackendScheduleItem {
   elder_id: number;
   kind: "MEDICINE" | "CHECKIN";
   medicine_id?: number | null;
+  medicine_name?: string | null;
   scheduled_time: string;
   timezone: string;
   enabled: boolean;
+  today_status?: string | null;
+  active_log_id?: number | null;
+  delivery_status?: string | null;
+  response_method?: string | null;
+  retry_count?: number | null;
+  deferred_until?: string | null;
+  responded_at?: string | null;
 }
 
 // --- Incidents, Medicines, Check-in, Demo ---
@@ -440,7 +448,11 @@ export async function fetchElderIncidents(elderId: string): Promise<ElderInciden
   const medById = new Map(medResp.items.map((m) => [m.id, m]));
   const schedules: Schedule[] = rawSchedules.map((s) => {
     const med = s.medicine_id ? medById.get(s.medicine_id) : undefined;
-    const rawStatus = (med?.today_status ?? "PENDING").toLowerCase();
+    const rawStatus = (
+      s.today_status ??
+      (s.kind === "MEDICINE" ? med?.today_status : undefined) ??
+      "PENDING"
+    ).toLowerCase();
     const mappedStatus: Schedule["status"] =
       rawStatus === "taken"
         ? "taken"
@@ -453,14 +465,14 @@ export async function fetchElderIncidents(elderId: string): Promise<ElderInciden
       id: String(s.id),
       elder_id: String(s.elder_id),
       type: s.kind === "MEDICINE" ? "medicine" : "checkin",
-      label: s.kind === "MEDICINE" ? (med?.name ?? "Medicine") : "Daily Safety Check-in",
+      label: s.kind === "MEDICINE" ? (s.medicine_name ?? med?.name ?? "Medicine") : "Daily Safety Check-in",
       time_of_day: s.scheduled_time,
       status: mappedStatus,
-      delivery_status: med?.delivery_status ?? undefined,
-      response_method: med?.response_method ?? undefined,
-      retry_count: med?.retry_count ?? undefined,
-      deferred_until: med?.deferred_until ?? undefined,
-      responded_at: med?.responded_at ?? undefined,
+      delivery_status: s.delivery_status ?? med?.delivery_status ?? undefined,
+      response_method: s.response_method ?? med?.response_method ?? undefined,
+      retry_count: s.retry_count ?? med?.retry_count ?? undefined,
+      deferred_until: s.deferred_until ?? med?.deferred_until ?? undefined,
+      responded_at: s.responded_at ?? med?.responded_at ?? undefined,
     };
   });
 

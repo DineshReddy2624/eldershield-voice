@@ -4,7 +4,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.core.time import UTCBaseModel
+from app.core.time import UTCBaseModel, UTCDatetime
 from app.models.enums import ScheduleKind
 from app.schemas._validators import validate_hh_mm, validate_timezone_name
 
@@ -40,12 +40,20 @@ class ScheduleCreateRequest(BaseModel):
 
 
 class ScheduleResponse(UTCBaseModel):
-    """Schedule representation."""
+    """Schedule representation with per-schedule today status and delivery telemetry."""
 
     id: int
     elder_id: int
     kind: ScheduleKind
     medicine_id: Optional[int] = None
+    medicine_name: Optional[str] = None
     scheduled_time: str
     timezone: str
     enabled: bool
+    today_status: Optional[str] = None
+    active_log_id: Optional[int] = None
+    delivery_status: Optional[str] = None
+    response_method: Optional[str] = None
+    retry_count: Optional[int] = None
+    deferred_until: Optional[UTCDatetime] = None
+    responded_at: Optional[UTCDatetime] = None

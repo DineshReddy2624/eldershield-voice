@@ -291,18 +291,6 @@ def _ensure_user_auth_columns(target_engine: Engine | None = None) -> None:
     _add_missing_columns(
         active_engine,
         inspector,
-        "medicine_logs",
-        {
-            "delivery_status": "VARCHAR(40) NOT NULL DEFAULT 'scheduled'",
-            "response_method": "VARCHAR(16)",
-            "triggered_at": "TIMESTAMP",
-            "deferred_until": "TIMESTAMP",
-        },
-    )
-
-    _add_missing_columns(
-        active_engine,
-        inspector,
         "sos_incidents",
         {
             "contact_interval_sec_override": "INTEGER",
@@ -317,7 +305,6 @@ def init_db(
     """Initialize database tables and run idempotent deterministic demo seeding."""
     import app.models  # noqa: F401
     from app.seed import seed_demo_data
-    from app.services.schedule_service import deduplicate_schedules
 
     active_engine = target_engine or engine
     active_session_factory = session_factory or (
@@ -330,5 +317,4 @@ def init_db(
     _ensure_user_auth_columns(active_engine)
 
     with active_session_factory() as db:
-        deduplicate_schedules(db)
         seed_demo_data(db)

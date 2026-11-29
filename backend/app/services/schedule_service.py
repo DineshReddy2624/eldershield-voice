@@ -6,7 +6,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
-from app.models import ElderProfile, Medicine, Schedule, ScheduleKind
+from app.core.time import get_elder_today_window_utc, utcnow
+from app.models import DailyCheckin, ElderProfile, Medicine, MedicineLog, Schedule, ScheduleKind
 from app.schemas.schedules import ScheduleCreateRequest, ScheduleResponse
 
 
@@ -25,14 +26,84 @@ def _ensure_valid_timezone(tz_name: str) -> str:
 
 
 def list_elder_schedules(elder: ElderProfile, db: Session) -> List[ScheduleResponse]:
-    """Return all schedules configured for an elder."""
+    """Return all schedules configured for an elder with per-schedule today status."""
     schedules = (
         db.query(Schedule)
         .filter(Schedule.elder_id == elder.id)
         .order_by(Schedule.scheduled_time.asc(), Schedule.id.asc())
         .all()
     )
-    return [ScheduleResponse.model_validate(s) for s in schedules]
+    local_today, day_start_utc, day_end_utc = get_elder_today_window_utc(
+        elder.timezone, now_utc=utcnow()
+    )
+    today_logs = (
+        db.query(MedicineLog)
+        .filter(
+            MedicineLog.elder_id == elder.id,
+            MedicineLog.scheduled_for >= day_start_utc,
+            MedicineLog.scheduled_for < day_end_utc,
+        )
+        .order_by(MedicineLog.scheduled_for.desc(), MedicineLog.id.desc())
+        .all()
+    )
+    log_by_schedule: dict[int, MedicineLog] = {}
+    for log in today_logs:
+        if log.schedule_id not in log_by_schedule:
+            log_by_schedule[log.schedule_id] = log
+
+    med_names = {
+        m.id: m.name
+        for m in db.query(Medicine).filter(Medicine.elder_id == elder.id).all()
+    }
+    checkin = (
+        db.query(DailyCheckin)
+        .filter(
+            DailyCheckin.elder_id == elder.id,
+            DailyCheckin.scheduled_for >= day_start_utc,
+            DailyCheckin.scheduled_for < day_end_utc,
+        )
+        .order_by(DailyCheckin.scheduled_for.desc(), DailyCheckin.id.desc())
+        .first()
+    )
+    checkin_status = checkin.status.value if checkin is not None else "PENDING"
+
+    results: List[ScheduleResponse] = []
+    for s in schedules:
+        if s.kind == ScheduleKind.MEDICINE:
+            log = log_by_schedule.get(s.id)
+            results.append(
+                ScheduleResponse(
+                    id=s.id,
+                    elder_id=s.elder_id,
+                    kind=s.kind,
+                    medicine_id=s.medicine_id,
+                    medicine_name=med_names.get(s.medicine_id) if s.medicine_id else None,
+                    scheduled_time=s.scheduled_time,
+                    timezone=s.timezone,
+                    enabled=s.enabled,
+                    today_status=log.status.value if log is not None else "PENDING",
+                    active_log_id=log.id if log is not None else None,
+                    delivery_status=log.delivery_status if log is not None else "scheduled",
+                    response_method=log.response_method if log is not None else None,
+                    retry_count=log.retry_count if log is not None else 0,
+                    deferred_until=log.deferred_until if log is not None else None,
+                    responded_at=log.responded_at if log is not None else None,
+                )
+            )
+        else:
+            results.append(
+                ScheduleResponse(
+                    id=s.id,
+                    elder_id=s.elder_id,
+                    kind=s.kind,
+                    medicine_id=s.medicine_id,
+                    scheduled_time=s.scheduled_time,
+                    timezone=s.timezone,
+                    enabled=s.enabled,
+                    today_status=checkin_status,
+                )
+            )
+    return results
 
 
 def create_elder_schedule(
