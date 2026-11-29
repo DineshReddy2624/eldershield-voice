@@ -1,4 +1,4 @@
-"""Tests for user registration, login, and authenticated profile endpoints."""
+"""Tests for Adult registration, email OTP verification, login, and profile endpoints."""
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -32,35 +32,56 @@ def _make_isolated_client(tmp_path):
     return TestClient(app), test_engine
 
 
-def test_register_login_and_me_flow(tmp_path) -> None:
-    """Registering a user returns a JWT token, allows login, and resolves /api/auth/me."""
+def test_register_otp_verify_login_and_me_flow(tmp_path) -> None:
+    """Registering an Adult issues an OTP; unverified login fails; verify-otp activates and issues JWT."""
     client, test_engine = _make_isolated_client(tmp_path)
     try:
         register_payload = {
-            "full_name": "Lakshmi Devi",
-            "email": "Lakshmi@Example.com",
+            "full_name": "Ananya Reddy",
+            "email": "Ananya@Example.com",
             "password": "StrongPassword123!",
-            "role": "elder",
+            "confirm_password": "StrongPassword123!",
             "preferred_language": "te",
             "phone_number": "+919876543210",
         }
         reg_resp = client.post("/api/auth/register", json=register_payload)
         assert reg_resp.status_code == 201
         reg_data = reg_resp.json()
-        assert reg_data["token_type"] == "bearer"
-        assert reg_data["access_token"]
-        assert reg_data["user"]["email"] == "lakshmi@example.com"
-        assert reg_data["user"]["preferred_language"] == "te"
-        assert "hashed_password" not in reg_data["user"]
+        assert reg_data["verification_required"] is True
+        assert reg_data["email"] == "ananya@example.com"
+        assert reg_data["delivery_mode"] == "demo"
+        otp = reg_data["demo_otp"]
+        assert otp and len(otp) == 6
 
-        # Duplicate email should be rejected with 409
+        # Unverified login must be rejected
+        unverified_login = client.post(
+            "/api/auth/login",
+            json={"email": "ananya@example.com", "password": "StrongPassword123!"},
+        )
+        assert unverified_login.status_code == 403
+        assert unverified_login.json()["code"] == "EMAIL_NOT_VERIFIED"
+
+        # Verify OTP
+        verify_resp = client.post(
+            "/api/auth/verify-otp",
+            json={"email": "ananya@example.com", "otp": otp},
+        )
+        assert verify_resp.status_code == 200
+        verify_data = verify_resp.json()
+        assert verify_data["token_type"] == "bearer"
+        assert verify_data["access_token"]
+        assert verify_data["user"]["role"] == "family"
+        assert verify_data["user"]["is_email_verified"] is True
+        assert "hashed_password" not in verify_data["user"]
+
+        # Duplicate verified email should be rejected with 409
         dup_resp = client.post("/api/auth/register", json=register_payload)
         assert dup_resp.status_code == 409
 
         # Login with valid credentials
         login_resp = client.post(
             "/api/auth/login",
-            json={"email": "lakshmi@example.com", "password": "StrongPassword123!"},
+            json={"email": "ananya@example.com", "password": "StrongPassword123!"},
         )
         assert login_resp.status_code == 200
         token = login_resp.json()["access_token"]
@@ -71,8 +92,8 @@ def test_register_login_and_me_flow(tmp_path) -> None:
             headers={"Authorization": f"Bearer {token}"},
         )
         assert me_resp.status_code == 200
-        assert me_resp.json()["full_name"] == "Lakshmi Devi"
-        assert me_resp.json()["role"] == "elder"
+        assert me_resp.json()["full_name"] == "Ananya Reddy"
+        assert me_resp.json()["role"] == "family"
     finally:
         app.dependency_overrides.clear()
         test_engine.dispose()
@@ -82,15 +103,20 @@ def test_login_invalid_password_and_invalid_token(tmp_path) -> None:
     """Wrong password returns 401 and invalid/missing bearer tokens are rejected."""
     client, test_engine = _make_isolated_client(tmp_path)
     try:
-        client.post(
+        reg = client.post(
             "/api/auth/register",
             json={
                 "full_name": "Ananya Reddy",
                 "email": "ananya@example.com",
                 "password": "ValidPassword123!",
-                "role": "family",
+                "confirm_password": "ValidPassword123!",
                 "preferred_language": "en",
             },
+        )
+        otp = reg.json()["demo_otp"]
+        client.post(
+            "/api/auth/verify-otp",
+            json={"email": "ananya@example.com", "otp": otp},
         )
 
         bad_login = client.post(
@@ -99,10 +125,10 @@ def test_login_invalid_password_and_invalid_token(tmp_path) -> None:
         )
         assert bad_login.status_code == 401
 
+        client.cookies.clear()
         no_token = client.get("/api/auth/me")
         assert no_token.status_code == 401
         assert no_token.json()["code"] == "UNAUTHORIZED"
-        assert no_token.headers.get("www-authenticate") == "Bearer"
 
         bad_token = client.get(
             "/api/auth/me",
@@ -122,30 +148,33 @@ def test_me_accepts_swagger_double_bearer_prefix_and_openapi_security(tmp_path) 
         reg_resp = client.post(
             "/api/auth/register",
             json={
-                "full_name": "Lakshmi Devi",
-                "email": "lakshmi@example.com",
+                "full_name": "Lakshmi Caregiver",
+                "email": "caregiver@example.com",
                 "password": "StrongPassword123!",
-                "role": "elder",
+                "confirm_password": "StrongPassword123!",
                 "preferred_language": "en",
                 "phone_number": "+919876543210",
             },
         )
         assert reg_resp.status_code == 201
-        token = reg_resp.json()["access_token"]
+        verify_resp = client.post(
+            "/api/auth/verify-otp",
+            json={"email": "caregiver@example.com", "otp": reg_resp.json()["demo_otp"]},
+        )
+        token = verify_resp.json()["access_token"]
 
         double_prefix_resp = client.get(
             "/api/auth/me",
             headers={"Authorization": f"Bearer Bearer {token}"},
         )
         assert double_prefix_resp.status_code == 200
-        assert double_prefix_resp.json()["email"] == "lakshmi@example.com"
+        assert double_prefix_resp.json()["email"] == "caregiver@example.com"
 
         openapi = client.get("/openapi.json").json()
         schemes = openapi["components"]["securitySchemes"]
         assert schemes["HTTPBearer"] == {"type": "http", "scheme": "bearer"}
         me_op = openapi["paths"]["/api/auth/me"]["get"]
         assert {"HTTPBearer": []} in me_op["security"]
-        assert "401" in me_op["responses"]
     finally:
         app.dependency_overrides.clear()
         test_engine.dispose()

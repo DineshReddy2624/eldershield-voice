@@ -156,6 +156,7 @@ def respond_to_medicine_log(
     settings: Settings,
     expected_elder_id: Optional[int] = None,
     now: Optional[datetime] = None,
+    device: Optional[object] = None,
 ) -> MedicineRespondResponse:
     """Record TAKEN or LATER on a medicine reminder log with idempotency and closed-prompt guard."""
     log = db.query(MedicineLog).filter(MedicineLog.id == log_id).first()
@@ -163,7 +164,7 @@ def respond_to_medicine_log(
         raise AppError(404, "MEDICINE_LOG_NOT_FOUND", "Medicine reminder log not found.")
 
     authorize_elder_access(
-        elder_id=log.elder_id, user=user, db=db, settings=settings
+        elder_id=log.elder_id, user=user, db=db, settings=settings, device=device
     )
     if expected_elder_id is not None and log.elder_id != expected_elder_id:
         raise AppError(

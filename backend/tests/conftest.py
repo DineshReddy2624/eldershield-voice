@@ -210,19 +210,24 @@ def seeded_schedules(
 
 @pytest.fixture()
 def auth_session(client_no_scheduler: TestClient) -> Dict[str, Any]:
-    """Register an authenticated family user via /api/auth/register and return token + headers."""
+    """Register and verify an authenticated family user and return token + headers."""
     resp = client_no_scheduler.post(
         "/api/auth/register",
         json={
             "full_name": "Auth Caregiver",
             "email": "auth-fixture@example.com",
             "password": "StrongPassword123!",
-            "role": "family",
+            "confirm_password": "StrongPassword123!",
             "preferred_language": "en",
         },
     )
     assert resp.status_code == 201
-    data = resp.json()
+    ver = client_no_scheduler.post(
+        "/api/auth/verify-otp",
+        json={"email": "auth-fixture@example.com", "otp": resp.json()["demo_otp"]},
+    )
+    assert ver.status_code == 200
+    data = ver.json()
     return {
         "user": data["user"],
         "access_token": data["access_token"],

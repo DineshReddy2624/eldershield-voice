@@ -1,4 +1,4 @@
-"""Password hashing and JWT token helpers for ElderShield Voice."""
+"""Password hashing, token hashing, OTP generation, and JWT helpers."""
 
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -40,6 +40,21 @@ def verify_password(password: str, stored_hash: str) -> bool:
         iterations,
     ).hex()
     return hmac.compare_digest(derived, expected_hex)
+
+
+def hash_token(raw_value: str) -> str:
+    """Return a SHA-256 hex digest of an OTP, pairing token, or session token."""
+    return hashlib.sha256(raw_value.encode("utf-8")).hexdigest()
+
+
+def verify_token_hash(raw_value: str, expected_hash: str) -> bool:
+    """Constant-time comparison of a raw token/OTP against its SHA-256 hex digest."""
+    return hmac.compare_digest(hash_token(raw_value), expected_hash)
+
+
+def generate_otp_code() -> str:
+    """Generate a cryptographically random 6-digit numeric OTP."""
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 def create_access_token(

@@ -158,6 +158,7 @@ def cancel_sos(
     user: Optional[User],
     settings: Settings,
     now: Optional[datetime] = None,
+    device: Optional[object] = None,
 ) -> SosIncidentResponse:
     """Cancel an SOS incident only while PENDING_CANCEL and before next_escalation_at."""
     incident = db.query(SosIncident).filter(SosIncident.id == incident_id).first()
@@ -165,7 +166,7 @@ def cancel_sos(
         raise AppError(404, "INCIDENT_NOT_FOUND", "SOS incident not found.")
 
     authorize_elder_access(
-        elder_id=incident.elder_id, user=user, db=db, settings=settings
+        elder_id=incident.elder_id, user=user, db=db, settings=settings, device=device
     )
 
     current_time = ensure_utc(now) if now is not None else utcnow()

@@ -5,20 +5,30 @@ from typing import List, Optional, Union
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+import jwt
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.core.deps import ACCESS_COOKIE_NAME, get_optional_elder_device
 from app.core.exceptions import AppError
+from app.core.security import decode_access_token
 from app.core.time import utcnow
 from app.database.session import get_db
-from app.models import ElderFamilyLink, ElderProfile, FamilyContact, User
+from app.models import ElderDevice, ElderFamilyLink, ElderProfile, FamilyContact, User
 from app.schemas.contacts import (
     ContactResponse,
     ContactsBatchUpsertRequest,
     ContactUpsertRequest,
 )
-from app.schemas.elders import ElderCreateRequest, ElderResponse, PairRequest, PairResponse
+from app.schemas.elders import (
+    ElderCreateRequest,
+    ElderResponse,
+    ElderUpdateRequest,
+    PairRequest,
+    PairResponse,
+)
 from app.seed import DEMO_PAIRING_CODE
+from app.services.audit_service import record_audit_log
 from app.services.auth_service import get_user_from_token
 
 _optional_bearer = HTTPBearer(auto_error=False)
@@ -31,17 +41,33 @@ def get_optional_current_user(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> Optional[User]:
-    """Decode Bearer JWT if supplied; return None if no Authorization header was sent."""
+    """
+    Decode Adult/Admin Bearer JWT or cookie if supplied.
+    Returns None if no token was sent or if the token is an elder_device session.
+    """
+    raw_token: Optional[str] = None
     if credentials is not None:
         raw_token = credentials.credentials.strip()
         if raw_token.lower().startswith("bearer "):
             raw_token = raw_token[7:].strip()
-        return get_user_from_token(
-            token=raw_token, db=db, settings=settings
-        )
-    if request.headers.get("authorization"):
+    elif request.headers.get("authorization"):
         raise AppError(401, "UNAUTHORIZED", "Invalid authentication credentials.")
-    return None
+    else:
+        cookie_token = request.cookies.get(ACCESS_COOKIE_NAME)
+        if cookie_token:
+            raw_token = cookie_token.strip()
+
+    if not raw_token:
+        return None
+
+    try:
+        payload = decode_access_token(raw_token, settings.jwt_secret_key)
+        if payload.get("token_type") == "elder_device":
+            return None
+    except jwt.PyJWTError:
+        raise AppError(401, "UNAUTHORIZED", "Could not validate credentials.")
+
+    return get_user_from_token(token=raw_token, db=db, settings=settings)
 
 
 def get_demo_elder(db: Session) -> ElderProfile:
@@ -61,19 +87,30 @@ def authorize_elder_access(
     user: Optional[User],
     db: Session,
     settings: Settings,
+    device: Optional[ElderDevice] = None,
 ) -> ElderProfile:
     """
     Enforce elder access rules:
-    - Outside demo mode with no JWT: 401.
-    - Valid JWT: require a row in elder_family_links for (user, elder); else 403 FORBIDDEN_ELDER.
-    - Demo mode with no JWT: allow access to the seeded demo elder only.
+    - If ElderDevice session is present: allow ONLY its bound `device.elder_id`.
+    - If User JWT is present: require `ElderFamilyLink` for (user, elder); else 403 FORBIDDEN_ELDER.
+    - Outside demo mode with neither user nor device: 401.
+    - Demo mode with neither user nor device: allow access to the seeded demo elder only.
     """
-    if user is None and not settings.is_demo_mode:
+    if user is None and device is None and not settings.is_demo_mode:
         raise AppError(401, "UNAUTHORIZED", "Authentication required.")
 
     elder = db.query(ElderProfile).filter(ElderProfile.id == elder_id).first()
     if elder is None:
         raise AppError(404, "ELDER_NOT_FOUND", "Elder profile not found.")
+
+    if device is not None:
+        if device.elder_id != elder.id:
+            raise AppError(
+                403,
+                "FORBIDDEN_ELDER",
+                "This elder device is not authorized for the requested elder.",
+            )
+        return elder
 
     if user is not None:
         link = (
@@ -104,12 +141,13 @@ def authorize_elder_access(
 def get_elder_access(
     elder_id: int,
     user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> ElderProfile:
     """FastAPI dependency enforcing elder-level access authorization."""
     return authorize_elder_access(
-        elder_id=elder_id, user=user, db=db, settings=settings
+        elder_id=elder_id, user=user, db=db, settings=settings, device=device
     )
 
 
@@ -118,15 +156,22 @@ def resolve_query_elder_access(
     user: Optional[User],
     db: Session,
     settings: Settings,
+    device: Optional[ElderDevice] = None,
 ) -> ElderProfile:
     """Resolve an optional `elder_id` query parameter under the elder authorization policy."""
-    if user is None and not settings.is_demo_mode:
+    if user is None and device is None and not settings.is_demo_mode:
         raise AppError(401, "UNAUTHORIZED", "Authentication required.")
 
     if elder_id is not None:
         return authorize_elder_access(
-            elder_id=elder_id, user=user, db=db, settings=settings
+            elder_id=elder_id, user=user, db=db, settings=settings, device=device
         )
+
+    if device is not None:
+        elder = db.query(ElderProfile).filter(ElderProfile.id == device.elder_id).first()
+        if elder is None:
+            raise AppError(404, "ELDER_NOT_FOUND", "Paired elder profile not found.")
+        return elder
 
     if user is not None:
         link = (
@@ -150,9 +195,16 @@ def resolve_query_elder_access(
 
 
 def list_accessible_elders(
-    user: Optional[User], db: Session, settings: Settings
+    user: Optional[User],
+    db: Session,
+    settings: Settings,
+    device: Optional[ElderDevice] = None,
 ) -> List[ElderResponse]:
-    """List elders visible to the current caller (linked elders for JWT, demo elder in Demo Mode)."""
+    """List elders visible to the current caller."""
+    if device is not None:
+        elder = db.query(ElderProfile).filter(ElderProfile.id == device.elder_id).first()
+        return [ElderResponse.model_validate(elder)] if elder else []
+
     if user is None:
         if not settings.is_demo_mode:
             raise AppError(401, "UNAUTHORIZED", "Authentication required.")
@@ -192,7 +244,7 @@ def create_elder_profile(
     user: Optional[User],
     db: Session,
 ) -> ElderResponse:
-    """Create an elder profile and automatically link it to the authenticated user."""
+    """Create an elder profile and automatically link it to the authenticated Adult."""
     if user is None:
         raise AppError(
             401,
@@ -204,6 +256,16 @@ def create_elder_profile(
         display_name=payload.display_name,
         language=payload.language.value,
         timezone=payload.timezone,
+        age=payload.age,
+        date_of_birth=payload.date_of_birth,
+        gender=payload.gender,
+        phone_number=payload.phone_number,
+        relationship_to_adult=payload.relationship_to_adult,
+        address=payload.address,
+        medical_notes=payload.medical_notes,
+        emergency_contact_name=payload.emergency_contact_name,
+        emergency_contact_phone=payload.emergency_contact_phone,
+        sharing_enabled=payload.sharing_enabled,
         pairing_code=_generate_unique_pairing_code(db),
         pairing_used_at=None,
     )
@@ -212,9 +274,61 @@ def create_elder_profile(
 
     link = ElderFamilyLink(user_id=user.id, elder_id=elder.id)
     db.add(link)
+    record_audit_log(
+        db,
+        actor_type=user.role,
+        actor_id=str(user.id),
+        action="ELDER_CREATED",
+        target_type="elder_profile",
+        target_id=str(elder.id),
+    )
     db.commit()
     db.refresh(elder)
     return ElderResponse.model_validate(elder)
+
+
+def update_elder_profile(
+    elder: ElderProfile,
+    payload: ElderUpdateRequest,
+    user: User,
+    db: Session,
+) -> ElderResponse:
+    """Update an elder profile owned by the authenticated Adult."""
+    update_data = payload.model_dump(exclude_unset=True)
+    if "language" in update_data and update_data["language"] is not None:
+        update_data["language"] = update_data["language"].value
+    for field, value in update_data.items():
+        setattr(elder, field, value)
+    record_audit_log(
+        db,
+        actor_type=user.role,
+        actor_id=str(user.id),
+        action="ELDER_UPDATED",
+        target_type="elder_profile",
+        target_id=str(elder.id),
+    )
+    db.commit()
+    db.refresh(elder)
+    return ElderResponse.model_validate(elder)
+
+
+def delete_elder_profile(
+    elder: ElderProfile,
+    user: User,
+    db: Session,
+) -> None:
+    """Delete an elder profile owned by the authenticated Adult."""
+    elder_id = elder.id
+    record_audit_log(
+        db,
+        actor_type=user.role,
+        actor_id=str(user.id),
+        action="ELDER_DELETED",
+        target_type="elder_profile",
+        target_id=str(elder_id),
+    )
+    db.delete(elder)
+    db.commit()
 
 
 def list_elder_contacts(elder: ElderProfile, db: Session) -> List[ContactResponse]:
@@ -298,7 +412,7 @@ def upsert_elder_contacts(
 
 
 def pair_elder_device(payload: PairRequest, db: Session) -> PairResponse:
-    """Consume a one-time pairing code atomically and return paired elder details."""
+    """Legacy one-step pairing endpoint preserved for backwards compatibility."""
     elder = (
         db.query(ElderProfile)
         .filter(ElderProfile.pairing_code == payload.pairing_code)

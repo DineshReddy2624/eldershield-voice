@@ -40,12 +40,18 @@ def _register_and_get_headers(client: TestClient, email: str, name: str = "Careg
             "full_name": name,
             "email": email,
             "password": "StrongPassword123!",
-            "role": "family",
+            "confirm_password": "StrongPassword123!",
             "preferred_language": "en",
         },
     )
     assert resp.status_code == 201
-    token = resp.json()["access_token"]
+    ver = client.post(
+        "/api/auth/verify-otp",
+        json={"email": email, "otp": resp.json()["demo_otp"]},
+    )
+    assert ver.status_code == 200
+    token = ver.json()["access_token"]
+    client.cookies.clear()
     return {"Authorization": f"Bearer {token}"}
 
 
