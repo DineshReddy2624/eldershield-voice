@@ -6,9 +6,10 @@ from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.core.deps import get_optional_elder_device
 from app.core.time import utcnow
 from app.database.session import get_db
-from app.models import ElderProfile, User
+from app.models import ElderDevice, ElderProfile, User
 from app.schemas.sos import (
     AckSummaryResponse,
     IncidentRespondRequest,
@@ -37,12 +38,13 @@ router = APIRouter(prefix="/api", tags=["SOS"])
 def trigger_sos_incident(
     payload: SosTriggerRequest,
     user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> SosIncidentResponse:
     """Trigger a new SOS incident (or return the active incident if one already exists)."""
     elder = authorize_elder_access(
-        elder_id=payload.elder_id, user=user, db=db, settings=settings
+        elder_id=payload.elder_id, user=user, db=db, settings=settings, device=device
     )
     return escalation.trigger_sos(
         db=db, elder=elder, source=payload.source, settings=settings
@@ -54,13 +56,14 @@ def cancel_sos_incident(
     incident_id: int,
     payload: Optional[SosCancelRequest] = None,
     user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> SosIncidentResponse:
     """Cancel an SOS incident while still in PENDING_CANCEL before the cancel deadline."""
     _ = payload
     return escalation.cancel_sos(
-        db=db, incident_id=incident_id, user=user, settings=settings
+        db=db, incident_id=incident_id, user=user, settings=settings, device=device
     )
 
 
@@ -86,12 +89,13 @@ def acknowledge_sos_dashboard(
 def get_active_sos_incident(
     elder_id: Optional[int] = Query(default=None, ge=1),
     user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> Optional[SosIncidentResponse]:
     """Return the active SOS incident for the requested (or default demo) elder."""
     elder = resolve_query_elder_access(
-        elder_id=elder_id, user=user, db=db, settings=settings
+        elder_id=elder_id, user=user, db=db, settings=settings, device=device
     )
     return escalation.get_active_sos(db=db, elder=elder, settings=settings)
 

@@ -256,6 +256,7 @@ def respond_to_checkin_by_id(
     settings: Settings,
     expected_elder_id: Optional[int] = None,
     now: Optional[datetime] = None,
+    device: Optional[object] = None,
 ) -> CheckinRespondResponse:
     """Confirm SAFE for a specific DailyCheckin ID (used by /api/incidents/{id}/respond)."""
     checkin = db.query(DailyCheckin).filter(DailyCheckin.id == checkin_id).first()
@@ -263,7 +264,7 @@ def respond_to_checkin_by_id(
         raise AppError(404, "CHECKIN_NOT_FOUND", "Daily check-in not found.")
 
     authorize_elder_access(
-        elder_id=checkin.elder_id, user=user, db=db, settings=settings
+        elder_id=checkin.elder_id, user=user, db=db, settings=settings, device=device
     )
     if expected_elder_id is not None and checkin.elder_id != expected_elder_id:
         raise AppError(

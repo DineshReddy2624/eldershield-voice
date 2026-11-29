@@ -64,10 +64,15 @@ def test_every_error_shape_includes_detail_and_code(
         "full_name": "Error Shape User",
         "email": "errorshape@example.com",
         "password": "StrongPassword123!",
-        "role": "family",
+        "confirm_password": "StrongPassword123!",
         "preferred_language": "en",
     }
-    assert client_no_scheduler.post("/api/auth/register", json=reg_payload).status_code == 201
+    reg_res = client_no_scheduler.post("/api/auth/register", json=reg_payload)
+    assert reg_res.status_code == 201
+    assert client_no_scheduler.post(
+        "/api/auth/verify-otp",
+        json={"email": "errorshape@example.com", "otp": reg_res.json()["demo_otp"]},
+    ).status_code == 200
     dup = client_no_scheduler.post("/api/auth/register", json=reg_payload)
     assert dup.status_code == 409
     assert dup.json()["code"] == "CONFLICT"

@@ -120,7 +120,7 @@ def test_full_escalation_1_to_2_to_3_to_failed_and_wording(
     )
     elder = db_session.get(ElderProfile, 1)
     assert elder is not None
-    t0 = datetime(2026, 11, 29, 10, 0, 0, tzinfo=timezone.utc)
+    t0 = datetime.now(timezone.utc)
 
     inc = escalation.trigger_sos(
         db=db_session, elder=elder, source="button", settings=settings, now=t0
@@ -194,7 +194,7 @@ def test_ack_at_each_level_stops_all_further_events(
     )
     elder = db_session.get(ElderProfile, 1)
     assert elder is not None
-    t0 = datetime(2026, 11, 29, 10, 0, 0, tzinfo=timezone.utc)
+    t0 = datetime.now(timezone.utc)
 
     inc = escalation.trigger_sos(
         db=db_session, elder=elder, source="button", settings=settings, now=t0
@@ -269,7 +269,7 @@ def test_two_ticks_on_one_incident_escalate_once_and_overdue_advances_one_level(
     )
     elder = db_session.get(ElderProfile, 1)
     assert elder is not None
-    t0 = datetime(2026, 11, 29, 10, 0, 0, tzinfo=timezone.utc)
+    t0 = datetime.now(timezone.utc)
 
     inc = escalation.trigger_sos(
         db=db_session, elder=elder, source="button", settings=settings, now=t0
@@ -355,7 +355,7 @@ def test_ack_tokens_hash_storage_expiry_reuse_unknown_and_log_redaction(
     )
     elder = db_session.get(ElderProfile, 1)
     assert elder is not None
-    t0 = datetime(2026, 11, 29, 10, 0, 0, tzinfo=timezone.utc)
+    t0 = datetime.now(timezone.utc)
 
     inc = escalation.trigger_sos(
         db=db_session, elder=elder, source="button", settings=settings, now=t0
@@ -460,7 +460,7 @@ def test_atomic_rollback_prevents_partial_escalation_on_crash(
     settings = Settings(_env_file=None, sos_cancel_window_sec=5)
     elder = db_session.get(ElderProfile, 1)
     assert elder is not None
-    t0 = datetime(2026, 11, 29, 10, 0, 0, tzinfo=timezone.utc)
+    t0 = datetime.now(timezone.utc)
     inc = escalation.trigger_sos(
         db=db_session, elder=elder, source="button", settings=settings, now=t0
     )

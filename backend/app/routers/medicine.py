@@ -6,9 +6,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.core.deps import get_optional_elder_device
 from app.core.exceptions import AppError
 from app.database.session import get_db
-from app.models import User
+from app.models import ElderDevice, User
 from app.schemas.medicine import (
     MedicineListResponse,
     MedicineRespondRequest,
@@ -30,12 +31,13 @@ router = APIRouter(prefix="/api/medicines", tags=["Medicine"])
 def get_medicines(
     elder_id: Optional[int] = Query(default=None, ge=1),
     user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MedicineListResponse:
     """List medicines and today's reminder status in the elder's timezone."""
     elder = resolve_query_elder_access(
-        elder_id=elder_id, user=user, db=db, settings=settings
+        elder_id=elder_id, user=user, db=db, settings=settings, device=device
     )
     return list_medicines_with_today_status(elder=elder, db=db)
 
@@ -45,6 +47,7 @@ def respond_to_medicine(
     log_id: int,
     payload: MedicineRespondRequest,
     user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MedicineRespondResponse:
@@ -61,4 +64,5 @@ def respond_to_medicine(
         action=payload.action,
         user=user,
         settings=settings,
+        device=device,
     )

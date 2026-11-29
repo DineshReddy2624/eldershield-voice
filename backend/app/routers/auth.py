@@ -1,72 +1,125 @@
-"""User registration, login, and profile endpoints."""
+"""Adult and Admin authentication, email OTP, and Adult profile endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.core.deps import get_current_adult, get_current_user
 from app.database.session import get_db
-from app.schemas.auth import AuthResponse, UserLoginRequest, UserRegisterRequest, UserResponse
+from app.models.user import User
+from app.schemas.auth import (
+    AdultProfileUpdateRequest,
+    AuthResponse,
+    LogoutResponse,
+    RegisterResponse,
+    ResendOtpRequest,
+    ResendOtpResponse,
+    UserLoginRequest,
+    UserRegisterRequest,
+    UserResponse,
+    VerifyOtpRequest,
+)
 from app.services.auth_service import (
     authenticate_user,
-    get_user_from_token,
+    clear_auth_cookie,
     register_user,
+    resend_email_otp,
+    set_auth_cookie,
+    update_adult_profile,
+    verify_email_otp,
 )
 
-router = APIRouter(prefix="/api/auth", tags=["Authentication"])
-bearer_scheme = HTTPBearer(auto_error=False)
+router = APIRouter(prefix="/api", tags=["Authentication"])
 
 
 @router.post(
-    "/register",
-    response_model=AuthResponse,
+    "/auth/register",
+    response_model=RegisterResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def register(
     payload: UserRegisterRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> RegisterResponse:
+    """Register a new Adult (family) account and issue a 6-digit email verification OTP."""
+    client_ip = request.client.host if request.client else None
+    return register_user(payload=payload, db=db, settings=settings, ip_address=client_ip)
+
+
+@router.post("/auth/verify-otp", response_model=AuthResponse)
+def verify_otp(
+    payload: VerifyOtpRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
-    """Register a new elder or family user and return a JWT access token."""
-    return register_user(payload=payload, db=db, settings=settings)
+    """Verify the 6-digit email OTP, activate the Adult account, and issue a session."""
+    client_ip = request.client.host if request.client else None
+    auth_res = verify_email_otp(payload=payload, db=db, settings=settings, ip_address=client_ip)
+    set_auth_cookie(response, auth_res.access_token, settings)
+    return auth_res
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post("/auth/resend-otp", response_model=ResendOtpResponse)
+def resend_otp(
+    payload: ResendOtpRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ResendOtpResponse:
+    """Resend a 6-digit email verification OTP with cooldown enforcement."""
+    client_ip = request.client.host if request.client else None
+    return resend_email_otp(
+        email=payload.email, db=db, settings=settings, ip_address=client_ip
+    )
+
+
+@router.post("/auth/login", response_model=AuthResponse)
 def login(
     payload: UserLoginRequest,
+    request: Request,
+    response: Response,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AuthResponse:
-    """Authenticate an existing user with email and password."""
-    return authenticate_user(payload=payload, db=db, settings=settings)
+    """Authenticate a verified Adult or Admin user with email and password."""
+    client_ip = request.client.host if request.client else None
+    auth_res = authenticate_user(payload=payload, db=db, settings=settings, ip_address=client_ip)
+    set_auth_cookie(response, auth_res.access_token, settings)
+    return auth_res
 
 
-@router.get(
-    "/me",
-    response_model=UserResponse,
-    responses={401: {"description": "Missing or invalid Bearer token"}},
-)
+@router.post("/auth/logout", response_model=LogoutResponse)
+def logout(response: Response) -> LogoutResponse:
+    """Clear the authenticated session cookie."""
+    clear_auth_cookie(response)
+    return LogoutResponse()
+
+
+@router.get("/auth/me", response_model=UserResponse)
 def read_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
+    user: User = Depends(get_current_user),
 ) -> UserResponse:
-    """Return the authenticated user's profile."""
-    if credentials is None or not credentials.credentials:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=(
-                "Not authenticated. Provide a Bearer token in the Authorization header "
-                "(in Swagger UI, click Authorize and paste access_token)."
-            ),
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    raw_token = credentials.credentials.strip()
-    if raw_token.lower().startswith("bearer "):
-        raw_token = raw_token[7:].strip()
-    user = get_user_from_token(
-        token=raw_token,
-        db=db,
-        settings=settings,
-    )
+    """Return the authenticated Adult or Admin user's profile."""
     return UserResponse.model_validate(user)
+
+
+@router.get("/adult/profile", response_model=UserResponse, tags=["Adult Profile"])
+def get_adult_profile(
+    adult: User = Depends(get_current_adult),
+) -> UserResponse:
+    """Return the authenticated Adult's personal profile."""
+    return UserResponse.model_validate(adult)
+
+
+@router.put("/adult/profile", response_model=UserResponse, tags=["Adult Profile"])
+def put_adult_profile(
+    payload: AdultProfileUpdateRequest,
+    adult: User = Depends(get_current_adult),
+    db: Session = Depends(get_db),
+) -> UserResponse:
+    """Complete or update the authenticated Adult's personal profile."""
+    return update_adult_profile(user=adult, payload=payload, db=db)

@@ -26,6 +26,23 @@ class Settings(BaseSettings):
     # Authentication configuration (demo-only fallback so Demo Mode boots without .env)
     jwt_secret_key: str = DEMO_JWT_SECRET_DEFAULT
     jwt_expire_minutes: int = 60
+    elder_device_token_expire_minutes: int = 60
+    elder_device_refresh_days: int = 30
+
+    # Email / SMTP & OTP configuration
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "no-reply@eldershield.local"
+    smtp_use_tls: bool = True
+    otp_expiry_minutes: int = 10
+    otp_max_attempts: int = 5
+    otp_resend_cooldown_seconds: int = 60
+
+    # Pairing & frontend URL configuration
+    pairing_expiry_minutes: int = 10
+    frontend_base_url: str = "http://localhost:3000"
 
     # Core workflow and scheduler timing configuration (safe demo defaults)
     sos_cancel_window_sec: int = 5
@@ -65,6 +82,15 @@ class Settings(BaseSettings):
     def is_demo_mode(self) -> bool:
         """Return True when running in demo mode."""
         return self.app_env.lower() == "demo"
+
+    @property
+    def smtp_configured(self) -> bool:
+        """Return True when SMTP credentials are configured for real email delivery."""
+        return bool(
+            self.smtp_host.strip()
+            and self.smtp_username.strip()
+            and self.smtp_password.strip()
+        )
 
 
 @lru_cache

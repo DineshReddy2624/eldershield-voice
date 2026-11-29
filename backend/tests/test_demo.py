@@ -112,12 +112,17 @@ def test_demo_reset_restores_seeded_state_and_preserves_users(
             "full_name": "Ananya Auth",
             "email": "keepme@example.com",
             "password": "StrongPassword123!",
-            "role": "family",
+            "confirm_password": "StrongPassword123!",
             "preferred_language": "en",
         },
     )
     assert reg.status_code == 201
-    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    ver = client.post(
+        "/api/auth/verify-otp",
+        json={"email": "keepme@example.com", "otp": reg.json()["demo_otp"]},
+    )
+    assert ver.status_code == 200
+    headers = {"Authorization": f"Bearer {ver.json()['access_token']}"}
 
     created_elder = client.post(
         "/api/elders",
