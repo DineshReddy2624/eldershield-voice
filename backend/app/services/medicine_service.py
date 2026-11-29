@@ -157,6 +157,7 @@ def respond_to_medicine_log(
     expected_elder_id: Optional[int] = None,
     now: Optional[datetime] = None,
     device: Optional[object] = None,
+    defer_minutes: Optional[int] = None,
 ) -> MedicineRespondResponse:
     """Record TAKEN or LATER on a medicine reminder log with idempotency and closed-prompt guard."""
     log = db.query(MedicineLog).filter(MedicineLog.id == log_id).first()
@@ -238,7 +239,8 @@ def respond_to_medicine_log(
                 "Medicine dose has already been marked as taken.",
             )
 
-        defer_until = current_time + timedelta(minutes=settings.medicine_later_min)
+        defer_mins = defer_minutes if defer_minutes is not None else settings.medicine_later_min
+        defer_until = current_time + timedelta(minutes=defer_mins)
         updated = (
             db.query(MedicineLog)
             .filter(

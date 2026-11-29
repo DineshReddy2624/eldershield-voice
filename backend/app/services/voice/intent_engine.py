@@ -1,5 +1,6 @@
 """Extensible multilingual intent recognition and entity extraction engine."""
 
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -295,7 +296,12 @@ def match_intent(transcript: str, locale: str, base_confidence: float = 1.0) -> 
                 candidates.extend(phrases)
 
         for phrase in candidates:
-            if phrase in normalized and len(phrase) > best_phrase_len:
+            matched = (
+                bool(re.search(rf"\b{re.escape(phrase)}\b", normalized))
+                if phrase.isascii()
+                else phrase in normalized
+            )
+            if matched and len(phrase) > best_phrase_len:
                 best_intent = definition
                 best_phrase_len = len(phrase)
 

@@ -218,13 +218,14 @@ def process_voice_command(
                     user=user,
                     settings=settings,
                     device=device,
+                    defer_minutes=10,
                 )
                 return _finish(
                     session,
                     intent="LATER",
                     confidence=effective_conf,
                     lang=lang,
-                    reply_text=render_reply(lang, "medicine_later_done", minutes=settings.medicine_later_min),
+                    reply_text=render_reply(lang, "medicine_later_done", minutes=10),
                     action_result={"medicine_log_id": res.medicine_log_id, "status": res.status.value},
                 )
             return _finish(
@@ -355,6 +356,7 @@ def process_voice_command(
         )
         if target is None or target.active_log_id is None:
             return _finish(session, intent="LATER", confidence=effective_conf, lang=lang, reply_text=render_reply(lang, "medicine_none"))
+        defer_mins = 10 if intent == "CONFIRM_NO" else settings.medicine_later_min
         res = medicine_service.respond_to_medicine_log(
             db=db,
             log_id=target.active_log_id,
@@ -362,13 +364,14 @@ def process_voice_command(
             user=user,
             settings=settings,
             device=device,
+            defer_minutes=defer_mins,
         )
         return _finish(
             session,
             intent="LATER",
             confidence=effective_conf,
             lang=lang,
-            reply_text=render_reply(lang, "medicine_later_done", minutes=settings.medicine_later_min),
+            reply_text=render_reply(lang, "medicine_later_done", minutes=defer_mins),
             action_result={"medicine_log_id": res.medicine_log_id, "status": res.status.value},
         )
 
