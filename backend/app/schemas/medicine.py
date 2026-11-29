@@ -8,6 +8,19 @@ from app.core.time import UTCBaseModel, UTCDatetime
 from app.models.enums import MedicineStatus
 from app.schemas._validators import normalize_trimmed_text
 
+DeliveryStatus = Literal[
+    "scheduled",
+    "triggered",
+    "delivered_to_active_session",
+    "notification_permission_denied",
+    "speech_started",
+    "speech_completed",
+    "acknowledged",
+    "missed",
+    "deferred",
+    "failed",
+]
+
 
 class MedicineCreateRequest(BaseModel):
     """Payload to create a medicine entry for an elder."""
@@ -34,6 +47,11 @@ class MedicineResponse(UTCBaseModel):
     active: bool
     today_status: Optional[MedicineStatus] = None
     active_log_id: Optional[int] = None
+    delivery_status: Optional[str] = None
+    response_method: Optional[str] = None
+    retry_count: Optional[int] = None
+    triggered_at: Optional[UTCDatetime] = None
+    deferred_until: Optional[UTCDatetime] = None
     scheduled_for: Optional[UTCDatetime] = None
     next_reminder_at: Optional[UTCDatetime] = None
     responded_at: Optional[UTCDatetime] = None
@@ -43,22 +61,33 @@ class MedicineListResponse(UTCBaseModel):
     """Collection of medicines and today's reminder state for an elder."""
 
     elder_id: int
-    items: List[MedicineResponse] = Field(default_factory=list)
+    items: List[MedicineResponse]
 
 
 class MedicineRespondRequest(BaseModel):
-    """Payload to record TAKEN or LATER for a medicine reminder."""
+    """Payload to record TAKEN or LATER for a due medicine reminder."""
 
-    action: Literal["TAKEN", "LATER"]
     medicine_log_id: Optional[int] = Field(default=None, ge=1)
+    action: Literal["TAKEN", "LATER"]
+    response_method: Literal["voice", "touch"] = "touch"
 
 
 class MedicineRespondResponse(UTCBaseModel):
-    """Response confirming a medicine reminder update."""
+    """Updated medicine log state after elder response."""
 
     medicine_log_id: int
     medicine_id: int
+    elder_id: int
     status: MedicineStatus
+    delivery_status: str = "acknowledged"
+    response_method: Optional[str] = None
     responded_at: Optional[UTCDatetime] = None
+    deferred_until: Optional[UTCDatetime] = None
     next_reminder_at: Optional[UTCDatetime] = None
-    retry_count: int = 0
+    retry_count: int
+
+
+class MedicineDeliveryUpdateRequest(BaseModel):
+    """Payload from active Elder session reporting reminder delivery/speech state."""
+
+    delivery_status: DeliveryStatus

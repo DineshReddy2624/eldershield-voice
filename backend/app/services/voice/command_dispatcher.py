@@ -132,6 +132,7 @@ def _execute_confirmed_action(
             user=user,
             settings=settings,
             device=device,
+            response_method="voice",
         )
         session.pending_medicine_log_id = None
         session.pending_medicine_name = None
@@ -219,6 +220,7 @@ def process_voice_command(
                     settings=settings,
                     device=device,
                     defer_minutes=10,
+                    response_method="voice",
                 )
                 return _finish(
                     session,
@@ -365,6 +367,7 @@ def process_voice_command(
             settings=settings,
             device=device,
             defer_minutes=defer_mins,
+            response_method="voice",
         )
         return _finish(
             session,

@@ -25,6 +25,7 @@ import {
   getElderDeviceMe,
   getElderMedicines,
   getElderSchedules,
+  reportMedicineDelivery,
   respondElderCheckin,
   respondElderMedicine,
   triggerSos,
@@ -68,7 +69,34 @@ export default function ElderMainPage() {
   const [realSchedules, setRealSchedules] = useState<BackendScheduleItem[]>([]);
   const [checkinStatus, setCheckinStatus] = useState<string>("PENDING");
   const [activeMedicineLogId, setActiveMedicineLogId] = useState<number | null>(null);
+  const [activeScheduledTime, setActiveScheduledTime] = useState<string | undefined>(undefined);
+  const [autoListenKey, setAutoListenKey] = useState(0);
+  const [notifDenied, setNotifDenied] = useState(false);
   const promptedLogIdsRef = useRef<Set<number>>(new Set());
+  const promptedCheckinDateRef = useRef<string | null>(null);
+
+  function isScheduleTimeReached(hhmm: string): boolean {
+    const parts = hhmm.split(":");
+    if (parts.length !== 2) return false;
+    const h = Number(parts[0]);
+    const m = Number(parts[1]);
+    if (Number.isNaN(h) || Number.isNaN(m)) return false;
+    const now = new Date();
+    return now.getHours() > h || (now.getHours() === h && now.getMinutes() >= m);
+  }
+
+  function buildLocalizedMedicineReminder(medName: string): string {
+    switch (language) {
+      case "te":
+        return `నమస్కారం. మీ మందు వేసుకునే సమయం అయింది. మీ మందు ${medName}. మీరు మందు వేసుకున్నారా?`;
+      case "hi":
+        return `नमस्ते। आपकी दवा लेने का समय हो गया है। आपकी दवा ${medName} है। क्या आपने दवा ले ली है?`;
+      case "ta":
+        return `வணக்கம். உங்கள் மருந்தை எடுத்துக்கொள்ளும் நேரம் வந்துவிட்டது. உங்கள் மருந்து ${medName}. நீங்கள் மருந்தை எடுத்துக்கொண்டீர்களா?`;
+      default:
+        return `Hello. It is time for your scheduled medicine. Your medicine is ${medName}. Have you taken your medicine?`;
+    }
+  }
 
   useEffect(() => {
     if (!elderDeviceToken) return;
@@ -111,28 +139,68 @@ export default function ElderMainPage() {
         dueMed.active_log_id != null &&
         (ctx.state === "idle" || ctx.state === "confirmed")
       ) {
-        promptedLogIdsRef.current.add(dueMed.active_log_id);
-        setActiveMedicineLogId(dueMed.active_log_id);
+        const logId = dueMed.active_log_id;
+        promptedLogIdsRef.current.add(logId);
+        setActiveMedicineLogId(logId);
+        const matchingSched = scheds.find((s) => s.medicine_id === dueMed.id);
+        setActiveScheduledTime(matchingSched?.scheduled_time);
+
         dispatch({
           type: "SHOW_MEDICINE",
-          scheduleId: String(dueMed.active_log_id),
+          scheduleId: String(logId),
           label: dueMed.dosage_label
             ? `${dueMed.name} (${dueMed.dosage_label})`
             : dueMed.name,
         });
+
+        reportMedicineDelivery(logId, "delivered_to_active_session").catch(() => {});
         playReminderChime();
         if (typeof navigator !== "undefined" && "vibrate" in navigator) {
           navigator.vibrate([300, 150, 300]);
         }
-        if (
-          typeof Notification !== "undefined" &&
-          Notification.permission === "granted"
-        ) {
-          new Notification("ElderShield Medicine Reminder", {
-            body: `${dueMed.name} — ${t.medicineQuestion}`,
+        if (typeof Notification !== "undefined") {
+          if (Notification.permission === "granted") {
+            setNotifDenied(false);
+            new Notification("ElderShield Medicine Reminder", {
+              body: `${dueMed.name} (${matchingSched?.scheduled_time ?? "Now"}) — ${t.medicineQuestion}`,
+            });
+          } else if (Notification.permission === "denied") {
+            setNotifDenied(true);
+            reportMedicineDelivery(logId, "notification_permission_denied").catch(() => {});
+          }
+        }
+
+        const spokenPrompt = buildLocalizedMedicineReminder(dueMed.name);
+        reportMedicineDelivery(logId, "speech_started").catch(() => {});
+        speakText(spokenPrompt, language).then(() => {
+          reportMedicineDelivery(logId, "speech_completed").catch(() => {});
+          setAutoListenKey((k) => k + 1);
+        });
+      } else if (
+        chk.status === "PENDING" &&
+        (ctx.state === "idle" || ctx.state === "confirmed")
+      ) {
+        const todayKey = new Date().toISOString().slice(0, 10);
+        const dueCheckin = scheds.find(
+          (s) => s.kind === "CHECKIN" && s.enabled && isScheduleTimeReached(s.scheduled_time)
+        );
+        if (dueCheckin && promptedCheckinDateRef.current !== todayKey) {
+          promptedCheckinDateRef.current = todayKey;
+          dispatch({
+            type: "SHOW_CHECKIN",
+            scheduleId: String(dueCheckin.id),
+            label: t.checkinQuestion,
+          });
+          playReminderChime();
+          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+            new Notification("ElderShield Daily Check-in", {
+              body: t.checkinQuestion,
+            });
+          }
+          speakText(t.checkinQuestion, language).then(() => {
+            setAutoListenKey((k) => k + 1);
           });
         }
-        speakText(`${t.medicineQuestion} ${dueMed.name}`, language);
       }
     } catch {
       // Ignore offline/transient errors
@@ -448,34 +516,49 @@ export default function ElderMainPage() {
         </div>
       )}
 
+      {notifDenied && (
+        <p className="rounded-xl bg-[var(--color-warn-bg)] p-3 text-sm font-bold text-[var(--color-warn)]">
+          Browser notifications are blocked. In-app visual and voice reminders will still appear while this page is open.
+        </p>
+      )}
+
       {ctx.state === "medicine_prompt" && (
         <div className="flex flex-col gap-4">
           <MedicineCard
             question={t.medicineQuestion}
             label={ctx.scheduleLabel ?? ""}
+            scheduledTime={activeScheduledTime}
             takenText={t.taken}
             laterText={t.later}
+            onSpeak={() => {
+              const spokenPrompt = buildLocalizedMedicineReminder(ctx.scheduleLabel ?? "");
+              speakText(spokenPrompt, language).then(() => {
+                setAutoListenKey((k) => k + 1);
+              });
+            }}
+            onHelp={handleSosPress}
             onTaken={async () => {
               if (activeMedicineLogId != null) {
-                await respondElderMedicine(activeMedicineLogId, "TAKEN").catch(() => {});
+                await respondElderMedicine(activeMedicineLogId, "TAKEN", "touch").catch(() => {});
                 setActiveMedicineLogId(null);
               }
               dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-              await speakLine(t.confirmed, null, language);
+              await speakText(t.confirmed, language);
               refreshElderScheduleData();
             }}
             onLater={async () => {
               if (activeMedicineLogId != null) {
-                await respondElderMedicine(activeMedicineLogId, "LATER").catch(() => {});
+                await respondElderMedicine(activeMedicineLogId, "LATER", "touch").catch(() => {});
                 setActiveMedicineLogId(null);
               }
               dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-              await speakLine(t.confirmed, null, language);
+              await speakText(t.confirmed, language);
               refreshElderScheduleData();
             }}
           />
           <VoiceAssistant
             elderNumericId={Number(elderId.replace(/\D/g, "") || "1")}
+            autoListenKey={autoListenKey}
             onActionCompleted={(res) => {
               if (res.intent === "TAKEN" || res.intent === "LATER" || res.intent === "SAFE") {
                 setActiveMedicineLogId(null);

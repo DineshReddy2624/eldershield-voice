@@ -37,6 +37,11 @@ export interface Schedule {
   label: string;
   time_of_day: string;
   status: "pending" | "taken" | "later" | "safe";
+  delivery_status?: string;
+  response_method?: string | null;
+  retry_count?: number | null;
+  deferred_until?: string | null;
+  responded_at?: string | null;
 }
 
 export interface IncidentEvent {

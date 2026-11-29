@@ -27,10 +27,15 @@ import { VoiceStatus } from "./VoiceStatus";
 
 interface VoiceAssistantProps {
   elderNumericId?: number;
+  autoListenKey?: number;
   onActionCompleted?: (res: VoiceCommandResponse) => void;
 }
 
-export function VoiceAssistant({ elderNumericId, onActionCompleted }: VoiceAssistantProps) {
+export function VoiceAssistant({
+  elderNumericId,
+  autoListenKey = 0,
+  onActionCompleted,
+}: VoiceAssistantProps) {
   const router = useRouter();
   const language = useElderStore((s) => s.language);
   const setLanguage = useElderStore((s) => s.setLanguage);
@@ -43,6 +48,13 @@ export function VoiceAssistant({ elderNumericId, onActionCompleted }: VoiceAssis
   useEffect(() => {
     setSpeechSupported(isSpeechRecognitionSupported());
   }, []);
+
+  useEffect(() => {
+    if (autoListenKey <= 0 || !speechSupported) return;
+    if (session.state === "listening" || handleRef.current) return;
+    handleMicToggle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoListenKey]);
 
   async function applyBackendResponse(res: VoiceCommandResponse) {
     if (res.language && res.language !== language) {

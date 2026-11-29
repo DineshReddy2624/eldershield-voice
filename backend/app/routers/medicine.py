@@ -11,6 +11,7 @@ from app.core.exceptions import AppError
 from app.database.session import get_db
 from app.models import ElderDevice, User
 from app.schemas.medicine import (
+    MedicineDeliveryUpdateRequest,
     MedicineListResponse,
     MedicineRespondRequest,
     MedicineRespondResponse,
@@ -22,6 +23,7 @@ from app.services.elder_service import (
 from app.services.medicine_service import (
     list_medicines_with_today_status,
     respond_to_medicine_log,
+    update_medicine_delivery_status,
 )
 
 router = APIRouter(prefix="/api/medicines", tags=["Medicine"])
@@ -62,6 +64,27 @@ def respond_to_medicine(
         db=db,
         log_id=log_id,
         action=payload.action,
+        user=user,
+        settings=settings,
+        device=device,
+        response_method=payload.response_method,
+    )
+
+
+@router.post("/{log_id}/delivery", response_model=MedicineRespondResponse)
+def report_medicine_delivery(
+    log_id: int,
+    payload: MedicineDeliveryUpdateRequest,
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MedicineRespondResponse:
+    """Report active-session delivery and speech status for a medicine reminder."""
+    return update_medicine_delivery_status(
+        db=db,
+        log_id=log_id,
+        delivery_status=payload.delivery_status,
         user=user,
         settings=settings,
         device=device,

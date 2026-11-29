@@ -191,3 +191,131 @@ def test_voice_command_requires_auth_outside_demo_mode(
     finally:
         app.dependency_overrides.clear()
         get_settings.cache_clear()
+
+
+def test_idempotent_schedule_creation_and_deduplication(db_session: Session) -> None:
+    """Creating the same CHECKIN or MEDICINE schedule twice is idempotent."""
+    from app.models import ScheduleKind
+    from app.schemas.schedules import ScheduleCreateRequest
+    from app.services.schedule_service import create_elder_schedule, deduplicate_schedules
+
+    elder = db_session.get(ElderProfile, 1)
+    assert elder is not None
+    payload = ScheduleCreateRequest(kind=ScheduleKind.CHECKIN, scheduled_time="14:00", enabled=True)
+    first = create_elder_schedule(elder, payload, db_session)
+    second = create_elder_schedule(elder, payload, db_session)
+    assert first.id == second.id
+
+    checkin_count = (
+        db_session.query(Schedule)
+        .filter(Schedule.elder_id == 1, Schedule.kind == ScheduleKind.CHECKIN, Schedule.scheduled_time == "14:00")
+        .count()
+    )
+    assert checkin_count == 1
+
+    # Even if duplicates exist in DB directly, deduplicate_schedules removes extras
+    db_session.add(Schedule(elder_id=1, kind=ScheduleKind.CHECKIN, scheduled_time="21:15", enabled=True))
+    db_session.add(Schedule(elder_id=1, kind=ScheduleKind.CHECKIN, scheduled_time="21:15", enabled=True))
+    db_session.commit()
+    removed = deduplicate_schedules(db_session)
+    assert removed >= 1
+    assert (
+        db_session.query(Schedule)
+        .filter(Schedule.elder_id == 1, Schedule.kind == ScheduleKind.CHECKIN, Schedule.scheduled_time == "21:15")
+        .count()
+        == 1
+    )
+
+
+def test_medicine_delivery_telemetry_voice_touch_and_missed(
+    client_no_scheduler: TestClient, db_session: Session
+) -> None:
+    """Verify delivery telemetry, response_method (touch/voice), deferred_until, and missed tick."""
+    from app.services import medicine_service
+
+    clear_all_voice_sessions()
+    now = utcnow()
+    meds = db_session.query(Medicine).filter(Medicine.elder_id == 1).order_by(Medicine.id.asc()).all()
+    sched = db_session.query(Schedule).filter(Schedule.elder_id == 1).first()
+    assert len(meds) >= 2 and sched is not None
+
+    log_touch = MedicineLog(
+        elder_id=1,
+        medicine_id=meds[0].id,
+        schedule_id=sched.id,
+        scheduled_for=now,
+        next_reminder_at=now,
+        status=MedicineStatus.PENDING,
+    )
+    log_voice = MedicineLog(
+        elder_id=1,
+        medicine_id=meds[1].id,
+        schedule_id=sched.id,
+        scheduled_for=now + timedelta(seconds=1),
+        next_reminder_at=now + timedelta(seconds=1),
+        status=MedicineStatus.PENDING,
+    )
+    db_session.add_all([log_touch, log_voice])
+    db_session.commit()
+    db_session.refresh(log_touch)
+    db_session.refresh(log_voice)
+
+    # 1. Delivery telemetry endpoint
+    deliv = client_no_scheduler.post(
+        f"/api/medicines/{log_touch.id}/delivery",
+        json={"delivery_status": "speech_started"},
+    )
+    assert deliv.status_code == 200
+    assert deliv.json()["delivery_status"] == "speech_started"
+    db_session.refresh(log_touch)
+    assert log_touch.triggered_at is not None
+
+    # 2. Touch LATER response sets response_method="touch" and deferred_until
+    touch_res = client_no_scheduler.post(
+        f"/api/medicines/{log_touch.id}/respond",
+        json={"action": "LATER", "response_method": "touch"},
+    )
+    assert touch_res.status_code == 200
+    assert touch_res.json()["status"] == "LATER"
+    assert touch_res.json()["response_method"] == "touch"
+    assert touch_res.json()["deferred_until"] is not None
+
+    # 3. Voice command TAKEN sets response_method="voice"
+    ask = client_no_scheduler.post(
+        "/api/voice/command",
+        json={"transcript": f"I took {meds[1].name}", "locale": "en-IN"},
+    )
+    assert ask.status_code == 200
+    confirm = client_no_scheduler.post(
+        "/api/voice/command",
+        json={"transcript": "yes", "locale": "en-IN"},
+    )
+    assert confirm.status_code == 200
+    assert confirm.json()["action_result"]["status"] == "TAKEN"
+    db_session.refresh(log_voice)
+    assert log_voice.status == MedicineStatus.TAKEN
+    assert log_voice.response_method == "voice"
+
+    # 4. Tick transitions overdue PENDING -> retry -> MISSED_UNCONFIRMED with delivery_status="missed"
+    log_missed = MedicineLog(
+        elder_id=1,
+        medicine_id=meds[0].id,
+        schedule_id=sched.id,
+        scheduled_for=now - timedelta(minutes=5),
+        next_reminder_at=now - timedelta(seconds=30),
+        status=MedicineStatus.PENDING,
+        retry_count=0,
+    )
+    db_session.add(log_missed)
+    db_session.commit()
+    db_session.refresh(log_missed)
+
+    medicine_service.tick(db_session, now=now)
+    db_session.refresh(log_missed)
+    assert log_missed.retry_count == 1
+    assert log_missed.delivery_status == "triggered"
+
+    medicine_service.tick(db_session, now=now + timedelta(minutes=5))
+    db_session.refresh(log_missed)
+    assert log_missed.status == MedicineStatus.MISSED_UNCONFIRMED
+    assert log_missed.delivery_status == "missed"

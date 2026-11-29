@@ -99,6 +99,11 @@ def list_medicines_with_today_status(
                     active=med.active,
                     today_status=log.status,
                     active_log_id=log.id,
+                    delivery_status=log.delivery_status,
+                    response_method=log.response_method,
+                    retry_count=log.retry_count,
+                    triggered_at=log.triggered_at,
+                    deferred_until=log.deferred_until,
                     scheduled_for=log.scheduled_for,
                     next_reminder_at=log.next_reminder_at,
                     responded_at=log.responded_at,
@@ -141,8 +146,12 @@ def _to_respond_schema(log: MedicineLog) -> MedicineRespondResponse:
     return MedicineRespondResponse(
         medicine_log_id=log.id,
         medicine_id=log.medicine_id,
+        elder_id=log.elder_id,
         status=log.status,
+        delivery_status=log.delivery_status,
+        response_method=log.response_method,
         responded_at=log.responded_at,
+        deferred_until=log.deferred_until,
         next_reminder_at=log.next_reminder_at,
         retry_count=log.retry_count,
     )
@@ -158,6 +167,7 @@ def respond_to_medicine_log(
     now: Optional[datetime] = None,
     device: Optional[object] = None,
     defer_minutes: Optional[int] = None,
+    response_method: str = "touch",
 ) -> MedicineRespondResponse:
     """Record TAKEN or LATER on a medicine reminder log with idempotency and closed-prompt guard."""
     log = db.query(MedicineLog).filter(MedicineLog.id == log_id).first()
@@ -198,6 +208,8 @@ def respond_to_medicine_log(
             .update(
                 {
                     "status": MedicineStatus.TAKEN,
+                    "delivery_status": "acknowledged",
+                    "response_method": response_method,
                     "responded_at": current_time,
                     "next_reminder_at": None,
                 },
@@ -252,7 +264,10 @@ def respond_to_medicine_log(
             .update(
                 {
                     "status": MedicineStatus.LATER,
+                    "delivery_status": "deferred",
+                    "response_method": response_method,
                     "responded_at": current_time,
+                    "deferred_until": defer_until,
                     "next_reminder_at": defer_until,
                 },
                 synchronize_session=False,
@@ -283,6 +298,42 @@ def respond_to_medicine_log(
         return _to_respond_schema(log)
 
     raise AppError(422, "INVALID_ACTION", "Unsupported medicine action.")
+
+
+def update_medicine_delivery_status(
+    *,
+    db: Session,
+    log_id: int,
+    delivery_status: str,
+    user: Optional[User],
+    settings: Settings,
+    device: Optional[object] = None,
+) -> MedicineRespondResponse:
+    """Record active Elder session delivery/speech telemetry on a MedicineLog."""
+    log = db.query(MedicineLog).filter(MedicineLog.id == log_id).first()
+    if log is None:
+        raise AppError(404, "MEDICINE_LOG_NOT_FOUND", "Medicine reminder log not found.")
+
+    authorize_elder_access(
+        elder_id=log.elder_id, user=user, db=db, settings=settings, device=device
+    )
+    log.delivery_status = delivery_status
+    if log.triggered_at is None:
+        log.triggered_at = utcnow()
+    db.commit()
+    db.refresh(log)
+    events.publish(
+        log.elder_id,
+        "medicine_update",
+        {
+            "event": "delivery",
+            "medicine_log_id": log.id,
+            "medicine_id": log.medicine_id,
+            "delivery_status": delivery_status,
+            "status": log.status.value,
+        },
+    )
+    return _to_respond_schema(log)
 
 
 def tick(
@@ -332,6 +383,9 @@ def tick(
                     "status": MedicineStatus.PENDING,
                     "retry_count": 0,
                     "next_reminder_at": new_deadline,
+                    "delivery_status": "triggered",
+                    "triggered_at": current_time,
+                    "deferred_until": None,
                 },
                 synchronize_session=False,
             )
@@ -390,6 +444,8 @@ def tick(
                     {
                         "retry_count": 1,
                         "next_reminder_at": retry_deadline,
+                        "delivery_status": "triggered",
+                        "triggered_at": current_time,
                     },
                     synchronize_session=False,
                 )
@@ -425,6 +481,7 @@ def tick(
                         {
                             "status": MedicineStatus.MISSED_UNCONFIRMED,
                             "next_reminder_at": None,
+                            "delivery_status": "missed",
                         },
                         synchronize_session=False,
                     )
@@ -492,7 +549,9 @@ def tick(
             medicine_id=med.id,
             schedule_id=sched.id,
             status=MedicineStatus.PENDING,
+            delivery_status="triggered",
             scheduled_for=slot_utc,
+            triggered_at=current_time,
             responded_at=None,
             next_reminder_at=current_time
             + timedelta(seconds=active_settings.medicine_no_response_sec),

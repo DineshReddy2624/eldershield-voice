@@ -407,7 +407,13 @@ export interface BackendMedicineItem {
   active: boolean;
   today_status?: string | null;
   active_log_id?: number | null;
+  delivery_status?: string | null;
+  response_method?: string | null;
+  retry_count?: number | null;
+  triggered_at?: string | null;
+  deferred_until?: string | null;
   scheduled_for?: string | null;
+  responded_at?: string | null;
 }
 
 export interface BackendScheduleItem {
@@ -450,6 +456,11 @@ export async function fetchElderIncidents(elderId: string): Promise<ElderInciden
       label: s.kind === "MEDICINE" ? (med?.name ?? "Medicine") : "Daily Safety Check-in",
       time_of_day: s.scheduled_time,
       status: mappedStatus,
+      delivery_status: med?.delivery_status ?? undefined,
+      response_method: med?.response_method ?? undefined,
+      retry_count: med?.retry_count ?? undefined,
+      deferred_until: med?.deferred_until ?? undefined,
+      responded_at: med?.responded_at ?? undefined,
     };
   });
 
@@ -481,11 +492,38 @@ export function getElderSchedules(elderId: string | number) {
   return apiFetch<BackendScheduleItem[]>(`/api/elders/${numericId}/schedules`, undefined, scope);
 }
 
-export function respondElderMedicine(logId: number, action: "TAKEN" | "LATER") {
+export function respondElderMedicine(
+  logId: number,
+  action: "TAKEN" | "LATER",
+  responseMethod: "voice" | "touch" = "touch"
+) {
   const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
   return apiFetch<{ medicine_log_id: number; status: string }>(
     `/api/medicines/${logId}/respond`,
-    { method: "POST", body: JSON.stringify({ action }) },
+    {
+      method: "POST",
+      body: JSON.stringify({ action, response_method: responseMethod }),
+    },
+    scope
+  );
+}
+
+export function reportMedicineDelivery(
+  logId: number,
+  deliveryStatus:
+    | "delivered_to_active_session"
+    | "notification_permission_denied"
+    | "speech_started"
+    | "speech_completed"
+    | "failed"
+) {
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  return apiFetch<{ medicine_log_id: number; delivery_status: string }>(
+    `/api/medicines/${logId}/delivery`,
+    {
+      method: "POST",
+      body: JSON.stringify({ delivery_status: deliveryStatus }),
+    },
     scope
   );
 }

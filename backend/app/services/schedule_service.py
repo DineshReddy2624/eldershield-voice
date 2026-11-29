@@ -85,6 +85,23 @@ def create_elder_schedule(
             "medicine_id must be omitted for CHECKIN schedules.",
         )
 
+    existing_schedule = (
+        db.query(Schedule)
+        .filter(
+            Schedule.elder_id == elder.id,
+            Schedule.kind == payload.kind,
+            Schedule.medicine_id == resolved_medicine_id,
+            Schedule.scheduled_time == payload.scheduled_time,
+        )
+        .first()
+    )
+    if existing_schedule is not None:
+        existing_schedule.timezone = validated_tz
+        existing_schedule.enabled = payload.enabled
+        db.commit()
+        db.refresh(existing_schedule)
+        return ScheduleResponse.model_validate(existing_schedule)
+
     schedule = Schedule(
         elder_id=elder.id,
         kind=payload.kind,
@@ -97,3 +114,20 @@ def create_elder_schedule(
     db.commit()
     db.refresh(schedule)
     return ScheduleResponse.model_validate(schedule)
+
+
+def deduplicate_schedules(db: Session) -> int:
+    """Safely remove accidental duplicate Schedule rows while keeping the earliest one."""
+    all_rows = db.query(Schedule).order_by(Schedule.id.asc()).all()
+    seen: set[tuple] = set()
+    removed = 0
+    for row in all_rows:
+        key = (row.elder_id, row.kind, row.medicine_id, row.scheduled_time)
+        if key in seen:
+            db.delete(row)
+            removed += 1
+        else:
+            seen.add(key)
+    if removed:
+        db.commit()
+    return removed
