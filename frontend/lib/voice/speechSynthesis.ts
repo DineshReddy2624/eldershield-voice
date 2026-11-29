@@ -1,5 +1,8 @@
 import type { LanguageCode } from "@/lib/api-types";
+import { synthesizeVoiceAudio } from "@/lib/api";
 import { getLocaleForLanguage } from "./languageManager";
+
+let activeAudioElement: HTMLAudioElement | null = null;
 
 export interface SpeechResult {
   delivered: boolean;
@@ -21,6 +24,10 @@ export function isSpeechSynthesisSupported(): boolean {
 }
 
 export function stopSpeech(): void {
+  if (activeAudioElement) {
+    activeAudioElement.pause();
+    activeAudioElement = null;
+  }
   if (isSpeechSynthesisSupported()) {
     window.speechSynthesis.cancel();
   }
@@ -90,6 +97,40 @@ export async function speakText(
   }
 
   stopSpeech();
+
+  // Prefer local backend offline TTS (Meta MMS-TTS) when operational
+  try {
+    const wavBlob = await synthesizeVoiceAudio(text, language);
+    if (wavBlob && wavBlob.size > 0 && typeof Audio !== "undefined") {
+      const url = URL.createObjectURL(wavBlob);
+      const played = await new Promise<SpeechResult>((resolve) => {
+        const audio = new Audio(url);
+        activeAudioElement = audio;
+        audio.playbackRate = rateMode === "slow" ? 0.8 : 1.0;
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          if (activeAudioElement === audio) activeAudioElement = null;
+          resolve({ delivered: true, language, voiceName: `mms_tts_${language}` });
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          if (activeAudioElement === audio) activeAudioElement = null;
+          resolve({ delivered: false, reason: "error", language });
+        };
+        audio.play().catch(() => {
+          URL.revokeObjectURL(url);
+          if (activeAudioElement === audio) activeAudioElement = null;
+          resolve({ delivered: false, reason: "error", language });
+        });
+      });
+      if (played.delivered) {
+        return played;
+      }
+    }
+  } catch {
+    // Fall through to checked browser SpeechSynthesis (never silent English fallback)
+  }
+
   const voices = await loadVoicesAsync();
   const matchedVoice = findMatchingVoice(voices, language);
 

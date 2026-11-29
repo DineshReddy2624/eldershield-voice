@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -18,6 +18,8 @@ from app.schemas.voice import (
     VoiceLanguageInfo,
     VoiceLanguagesResponse,
     VoiceSessionResponse,
+    VoiceSynthesizeRequest,
+    VoiceTranscribeResponse,
 )
 from app.services.elder_service import (
     get_optional_current_user,
@@ -34,6 +36,7 @@ from app.services.voice.conversation_manager import (
     reset_voice_session,
 )
 from app.services.voice.language_processor import SUPPORTED_LANGUAGES
+from app.services.voice.local_engines import synthesize_local, transcribe_local
 from app.services.voice.providers import get_provider_capabilities
 
 router = APIRouter(prefix="/api/voice", tags=["Voice"])
@@ -184,3 +187,51 @@ def voice_session_reset(
 def list_voice_providers():
     """Report modular ASR/TTS provider interfaces and truthful local availability."""
     return get_provider_capabilities()
+
+
+@router.post("/transcribe", response_model=VoiceTranscribeResponse)
+async def voice_transcribe(
+    file: UploadFile = File(...),
+    language: Optional[str] = Form(default=None),
+    elder_id: Optional[int] = Form(default=None),
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VoiceTranscribeResponse:
+    """Transcribe uploaded audio using local offline ASR (requires valid elder access)."""
+    resolve_query_elder_access(
+        elder_id=elder_id, user=user, db=db, settings=settings, device=device
+    )
+    audio_bytes = await file.read()
+    result = transcribe_local(
+        audio_bytes=audio_bytes,
+        filename=file.filename or "audio.wav",
+        language=language,
+    )
+    return VoiceTranscribeResponse(**result)
+
+
+@router.post("/synthesize")
+def voice_synthesize(
+    payload: VoiceSynthesizeRequest,
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """Synthesize spoken WAV audio in the requested language using local offline TTS."""
+    resolve_query_elder_access(
+        elder_id=payload.elder_id, user=user, db=db, settings=settings, device=device
+    )
+    result = synthesize_local(text=payload.text, language=payload.language)
+    return Response(
+        content=result["audio_bytes"],
+        media_type="audio/wav",
+        headers={
+            "X-Voice-Provider": result["provider"],
+            "X-Voice-Language": result["language"],
+            "X-Voice-Latency-Ms": str(result["processing_time_ms"]),
+            "X-Voice-Sample-Rate": str(result["sampling_rate"]),
+        },
+    )

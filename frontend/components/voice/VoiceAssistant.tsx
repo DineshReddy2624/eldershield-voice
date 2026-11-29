@@ -6,7 +6,9 @@ import { Mic, MicOff } from "lucide-react";
 import {
   cancelVoiceAction,
   confirmVoiceAction,
+  getVoiceProviders,
   sendVoiceCommand,
+  transcribeVoiceAudio,
   type VoiceCommandResponse,
 } from "@/lib/api";
 import { getLocaleForLanguage } from "@/lib/voice/languageManager";
@@ -47,17 +49,39 @@ export function VoiceAssistant({
 
   const [session, setSession] = useState<VoiceUiSession>(initialVoiceUiSession);
   const [speechSupported, setSpeechSupported] = useState<boolean>(true);
+  const [localAsrAvailable, setLocalAsrAvailable] = useState<boolean>(false);
+  const [localTtsAvailable, setLocalTtsAvailable] = useState<boolean>(false);
   const [voiceWarning, setVoiceWarning] = useState<string | null>(null);
   const [allowVoiceFallback, setAllowVoiceFallback] = useState<boolean>(false);
   const handleRef = useRef<RecognitionHandle | null>(null);
 
   useEffect(() => {
-    setSpeechSupported(isSpeechRecognitionSupported());
+    const browserAsr = isSpeechRecognitionSupported();
+    const canRecord =
+      typeof navigator !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia) &&
+      typeof MediaRecorder !== "undefined";
+    setSpeechSupported(browserAsr);
+    getVoiceProviders()
+      .then((info) => {
+        const hasLocalAsr = info.default_asr === "faster_whisper";
+        const hasLocalTts = info.default_tts === "mms_tts" || info.default_tts === "piper_tts";
+        setLocalAsrAvailable(hasLocalAsr);
+        setLocalTtsAvailable(hasLocalTts);
+        if (hasLocalAsr && canRecord) {
+          setSpeechSupported(true);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     setAllowVoiceFallback(false);
+    if (localTtsAvailable) {
+      setVoiceWarning(null);
+      return;
+    }
     checkLanguageVoiceAvailability(language).then((avail) => {
       if (cancelled) return;
       if (!avail.available && avail.voicesLoaded && language !== "en") {
@@ -71,7 +95,7 @@ export function VoiceAssistant({
     return () => {
       cancelled = true;
     };
-  }, [language]);
+  }, [language, localTtsAvailable]);
 
   useEffect(() => {
     if (autoListenKey <= 0 || !speechSupported) return;
@@ -143,7 +167,67 @@ export function VoiceAssistant({
       errorMessage: null,
     }));
 
-    const rec = startSpeechRecognition(language);
+    const useLocalRecording =
+      localAsrAvailable &&
+      typeof navigator !== "undefined" &&
+      Boolean(navigator.mediaDevices?.getUserMedia) &&
+      typeof MediaRecorder !== "undefined";
+
+    const rec: RecognitionHandle = useLocalRecording
+      ? (() => {
+          let recorder: MediaRecorder | null = null;
+          let stream: MediaStream | null = null;
+          let stopped = false;
+          let autoStopTimer: ReturnType<typeof setTimeout> | null = null;
+          const stopFn = () => {
+            if (stopped) return;
+            stopped = true;
+            if (autoStopTimer) clearTimeout(autoStopTimer);
+            if (recorder && recorder.state !== "inactive") {
+              recorder.stop();
+            }
+          };
+          const promise = new Promise<{ transcript: string; confidence: number }>(
+            async (resolve, reject) => {
+              try {
+                stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const chunks: BlobPart[] = [];
+                recorder = new MediaRecorder(stream);
+                recorder.ondataavailable = (ev) => {
+                  if (ev.data.size > 0) chunks.push(ev.data);
+                };
+                recorder.onstop = async () => {
+                  stream?.getTracks().forEach((tr) => tr.stop());
+                  try {
+                    const blob = new Blob(chunks, {
+                      type: recorder?.mimeType || "audio/webm",
+                    });
+                    const tr = await transcribeVoiceAudio(
+                      blob,
+                      language,
+                      elderNumericId
+                    );
+                    if (!tr.text.trim()) {
+                      reject(new Error("Could not hear speech. Please try again."));
+                      return;
+                    }
+                    resolve({ transcript: tr.text, confidence: 0.9 });
+                  } catch (e) {
+                    reject(e);
+                  }
+                };
+                recorder.start();
+                autoStopTimer = setTimeout(stopFn, 5000);
+              } catch (e) {
+                stream?.getTracks().forEach((tr) => tr.stop());
+                reject(e);
+              }
+            }
+          );
+          return { stop: stopFn, promise };
+        })()
+      : startSpeechRecognition(language);
+
     handleRef.current = rec;
 
     try {

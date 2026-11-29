@@ -379,3 +379,48 @@ def test_voice_contextual_which_medicine_then_yes(
     db_session.refresh(log)
     assert log.status == MedicineStatus.TAKEN
     assert log.response_method == "voice"
+
+
+def test_voice_transcribe_and_synthesize_validation_and_auth(
+    client_no_scheduler: TestClient,
+) -> None:
+    """Verify /api/voice/transcribe and /api/voice/synthesize validation and production auth."""
+    bad_tts = client_no_scheduler.post(
+        "/api/voice/synthesize",
+        json={"text": "Hello", "language": "xx"},
+    )
+    assert bad_tts.status_code == 422
+
+    bad_asr_empty = client_no_scheduler.post(
+        "/api/voice/transcribe",
+        files={"file": ("empty.wav", b"", "audio/wav")},
+    )
+    assert bad_asr_empty.status_code == 422
+
+    bad_asr_ext = client_no_scheduler.post(
+        "/api/voice/transcribe",
+        files={"file": ("bad.txt", b"not-audio", "text/plain")},
+    )
+    assert bad_asr_ext.status_code == 422
+
+    prod_settings = Settings(
+        _env_file=None,
+        app_env="production",
+        jwt_secret_key="prod-secret-key-for-local-speech-32b",
+    )
+    app.dependency_overrides[get_settings] = lambda: prod_settings
+    try:
+        unauth_tts = client_no_scheduler.post(
+            "/api/voice/synthesize",
+            json={"text": "Hello", "language": "en"},
+        )
+        assert unauth_tts.status_code == 401
+
+        unauth_asr = client_no_scheduler.post(
+            "/api/voice/transcribe",
+            files={"file": ("test.wav", b"RIFF0000", "audio/wav")},
+        )
+        assert unauth_asr.status_code == 401
+    finally:
+        app.dependency_overrides.clear()
+        get_settings.cache_clear()

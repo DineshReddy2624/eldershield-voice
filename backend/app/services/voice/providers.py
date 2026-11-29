@@ -6,6 +6,8 @@ import importlib.util
 import shutil
 from typing import Dict, List, Optional
 
+from app.services.voice.local_engines import is_asr_model_cached, is_tts_model_cached
+
 
 class SpeechRecognitionProvider(ABC):
     """Abstract ASR provider so local/browser engines can be swapped cleanly."""
@@ -58,7 +60,10 @@ class FasterWhisperProvider(SpeechRecognitionProvider):
     provider_id = "faster_whisper"
 
     def is_available(self) -> bool:
-        return importlib.util.find_spec("faster_whisper") is not None
+        return (
+            importlib.util.find_spec("faster_whisper") is not None
+            and is_asr_model_cached("small")
+        )
 
     def supported_languages(self) -> List[str]:
         return ["en", "hi", "te", "ta"]
@@ -100,12 +105,31 @@ class PiperTtsProvider(SpeechSynthesisProvider):
         return ["en", "hi"]
 
 
+class MmsTtsProvider(SpeechSynthesisProvider):
+    """Local offline Meta MMS-TTS VITS provider covering en, hi, te, and ta."""
+
+    provider_id = "mms_tts"
+
+    def is_available(self) -> bool:
+        has_deps = (
+            importlib.util.find_spec("transformers") is not None
+            and importlib.util.find_spec("torch") is not None
+        )
+        return has_deps and all(is_tts_model_cached(lang) for lang in ("en", "hi", "te", "ta"))
+
+    def supported_languages(self) -> List[str]:
+        return [
+            lang for lang in ("en", "hi", "te", "ta") if is_tts_model_cached(lang)
+        ]
+
+
 def get_provider_capabilities() -> Dict[str, object]:
     """Return truthful runtime availability and evaluation metadata for ASR/TTS providers."""
     fw = FasterWhisperProvider()
     wcpp = WhisperCppProvider()
     vosk = VoskProvider()
     piper = PiperTtsProvider()
+    mms = MmsTtsProvider()
 
     evaluations: List[ModelEvaluation] = [
         ModelEvaluation(
@@ -181,6 +205,24 @@ def get_provider_capabilities() -> Dict[str, object]:
             install_hint="pip install piper-tts and place .onnx voice files locally.",
         ),
         ModelEvaluation(
+            id=mms.provider_id,
+            kind="tts",
+            name="Meta MMS-TTS (VITS ONNX/PyTorch)",
+            license="CC-BY-NC-4.0 (Non-commercial research/demo; check license for commercial redistribution)",
+            model_size="~145 MB per language (~580 MB total for en, hi, te, ta)",
+            cpu_ram_requirement="~1.0-1.5 GB RAM; CPU inference",
+            offline_capable=True,
+            installed_locally=mms.is_available(),
+            supported_languages=mms.supported_languages() or ["en", "hi", "te", "ta"],
+            language_notes={
+                "en": "Native English synthesis (facebook/mms-tts-eng).",
+                "hi": "Native Hindi synthesis (facebook/mms-tts-hin).",
+                "te": "Native Telugu synthesis (facebook/mms-tts-tel).",
+                "ta": "Native Tamil synthesis (facebook/mms-tts-tam).",
+            },
+            install_hint="Run backend/scripts/download_speech_models.py to cache all 4 MMS-TTS models locally.",
+        ),
+        ModelEvaluation(
             id="browser_web_speech_tts",
             kind="tts",
             name="Browser SpeechSynthesis (OS Voices)",
@@ -203,6 +245,10 @@ def get_provider_capabilities() -> Dict[str, object]:
     return {
         "api_keys_required": False,
         "default_asr": "faster_whisper" if fw.is_available() else "browser_web_speech_asr",
-        "default_tts": "piper_tts" if piper.is_available() else "browser_web_speech_tts",
+        "default_tts": (
+            "mms_tts"
+            if mms.is_available()
+            else ("piper_tts" if piper.is_available() else "browser_web_speech_tts")
+        ),
         "providers": [asdict(item) for item in evaluations],
     }

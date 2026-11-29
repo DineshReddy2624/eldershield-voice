@@ -105,3 +105,21 @@ class VoiceLanguagesResponse(BaseModel):
     """List of supported languages for speech recognition and synthesis."""
 
     languages: List[VoiceLanguageInfo]
+
+
+class VoiceTranscribeResponse(BaseModel):
+    """Output of local offline speech-to-text transcription."""
+
+    text: str
+    detected_language: str
+    language_probability: float
+    processing_time_ms: int
+    provider: str
+
+
+class VoiceSynthesizeRequest(BaseModel):
+    """Request payload for local offline text-to-speech synthesis."""
+
+    text: str = Field(..., min_length=1, max_length=1000)
+    language: str = Field(default="en", min_length=2, max_length=16)
+    elder_id: Optional[int] = Field(default=None, ge=1)

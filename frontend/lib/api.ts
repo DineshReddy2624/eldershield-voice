@@ -663,5 +663,78 @@ export function cancelVoiceAction(elderId?: number) {
 
 export function setElderLanguage(elderId: string, language: LanguageCode) {
   const numericId = elderId.replace(/\D/g, "") || "1";
-  return updateElder(numericId, { language });
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  return apiFetch<BackendElder>(
+    `/api/elders/${numericId}`,
+    { method: "PATCH", body: JSON.stringify({ language }) },
+    scope
+  );
+}
+
+export interface VoiceProviderSummary {
+  api_keys_required: boolean;
+  default_asr: string;
+  default_tts: string;
+  providers: Array<{
+    id: string;
+    kind: "asr" | "tts";
+    name: string;
+    installed_locally: boolean;
+    offline_capable: boolean;
+    supported_languages: string[];
+  }>;
+}
+
+export function getVoiceProviders() {
+  return apiFetch<VoiceProviderSummary>("/api/voice/providers", undefined, "none");
+}
+
+export async function synthesizeVoiceAudio(
+  text: string,
+  language: LanguageCode,
+  elderId?: number
+): Promise<Blob | null> {
+  if (USE_MOCKS) return null;
+  const state = useElderStore.getState();
+  const scope = state.elderDeviceToken ? "elder" : state.adultToken ? "adult" : "none";
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...authHeaders(scope),
+  };
+  const res = await fetch(`${API_BASE}/api/voice/synthesize`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ text, language, elder_id: elderId }),
+  });
+  if (!res.ok) return null;
+  return res.blob();
+}
+
+export async function transcribeVoiceAudio(
+  audioBlob: Blob,
+  language?: LanguageCode,
+  elderId?: number
+): Promise<{
+  text: string;
+  detected_language: string;
+  language_probability: number;
+  processing_time_ms: number;
+  provider: string;
+}> {
+  const state = useElderStore.getState();
+  const scope = state.elderDeviceToken ? "elder" : state.adultToken ? "adult" : "none";
+  const form = new FormData();
+  const ext = audioBlob.type.includes("wav") ? "wav" : "webm";
+  form.append("file", audioBlob, `recording.${ext}`);
+  if (language) form.append("language", language);
+  if (elderId != null) form.append("elder_id", String(elderId));
+  const res = await fetch(`${API_BASE}/api/voice/transcribe`, {
+    method: "POST",
+    headers: { ...authHeaders(scope) },
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(`Transcribe failed (${res.status})`);
+  }
+  return res.json();
 }
