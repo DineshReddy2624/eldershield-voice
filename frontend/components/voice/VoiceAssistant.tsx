@@ -15,7 +15,11 @@ import {
   startSpeechRecognition,
   type RecognitionHandle,
 } from "@/lib/voice/speechRecognition";
-import { speakText, stopSpeech } from "@/lib/voice/speechSynthesis";
+import {
+  checkLanguageVoiceAvailability,
+  speakText,
+  stopSpeech,
+} from "@/lib/voice/speechSynthesis";
 import {
   initialVoiceUiSession,
   type VoiceUiSession,
@@ -43,11 +47,31 @@ export function VoiceAssistant({
 
   const [session, setSession] = useState<VoiceUiSession>(initialVoiceUiSession);
   const [speechSupported, setSpeechSupported] = useState<boolean>(true);
+  const [voiceWarning, setVoiceWarning] = useState<string | null>(null);
+  const [allowVoiceFallback, setAllowVoiceFallback] = useState<boolean>(false);
   const handleRef = useRef<RecognitionHandle | null>(null);
 
   useEffect(() => {
     setSpeechSupported(isSpeechRecognitionSupported());
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAllowVoiceFallback(false);
+    checkLanguageVoiceAvailability(language).then((avail) => {
+      if (cancelled) return;
+      if (!avail.available && avail.voicesLoaded && language !== "en") {
+        setVoiceWarning(
+          `No native ${avail.locale} voice pack is installed on this browser. Silent English fallback is disabled.`
+        );
+      } else {
+        setVoiceWarning(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [language]);
 
   useEffect(() => {
     if (autoListenKey <= 0 || !speechSupported) return;
@@ -79,7 +103,17 @@ export function VoiceAssistant({
 
     onActionCompleted?.(res);
 
-    await speakText(res.reply_text, res.language || language, res.speech_rate);
+    const ttsRes = await speakText(
+      res.reply_text,
+      res.language || language,
+      res.speech_rate,
+      { allowFallback: allowVoiceFallback }
+    );
+    if (!ttsRes.delivered && ttsRes.reason === "no_voice_for_language") {
+      setVoiceWarning(
+        `No native voice installed for ${res.language || language}. Text response is shown below.`
+      );
+    }
 
     setSession((prev) => ({
       ...prev,
@@ -206,11 +240,35 @@ export function VoiceAssistant({
           {isListening ? t.listening : t.speak}
         </span>
         <span className="text-base font-medium opacity-90">
-          {speechSupported
-            ? t.ready
-            : t.buttonOnlyNotice}
+          {!speechSupported
+            ? t.buttonOnlyNotice
+            : isListening
+              ? t.listening
+              : session.state === "processing"
+                ? t.thinking
+                : session.state === "speaking"
+                  ? "Speaking..."
+                  : "Microphone inactive — tap to speak"}
         </span>
       </button>
+
+      {voiceWarning && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-warn)] bg-[var(--color-warn-bg)] p-3 text-xs font-bold text-[var(--color-warn)]">
+          <span>{voiceWarning}</span>
+          {!allowVoiceFallback && (
+            <button
+              type="button"
+              onClick={() => {
+                setAllowVoiceFallback(true);
+                setVoiceWarning(null);
+              }}
+              className="rounded-lg border border-current px-2 py-1 text-xs font-extrabold"
+            >
+              Allow fallback voice
+            </button>
+          )}
+        </div>
+      )}
 
       <VoiceStatus session={session} />
 

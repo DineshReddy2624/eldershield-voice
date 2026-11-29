@@ -318,3 +318,64 @@ def test_medicine_delivery_telemetry_voice_touch_and_missed(
     db_session.refresh(log_missed)
     assert log_missed.status == MedicineStatus.MISSED_UNCONFIRMED
     assert log_missed.delivery_status == "missed"
+
+
+def test_voice_providers_endpoint(client_no_scheduler: TestClient) -> None:
+    """GET /api/voice/providers reports modular ASR/TTS engines without requiring API keys."""
+    res = client_no_scheduler.get("/api/voice/providers")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["api_keys_required"] is False
+    ids = {p["id"] for p in body["providers"]}
+    assert {"faster_whisper", "vosk", "piper_tts", "browser_web_speech_asr", "browser_web_speech_tts"} <= ids
+
+
+def test_voice_contextual_which_medicine_then_yes(
+    client_no_scheduler: TestClient, db_session: Session
+) -> None:
+    """Natural follow-up ('Which medicine?' -> 'yes') preserves confirmation context."""
+    clear_all_voice_sessions()
+    now = utcnow()
+    med = db_session.query(Medicine).filter(Medicine.elder_id == 1).order_by(Medicine.id.asc()).first()
+    sched = db_session.query(Schedule).filter(Schedule.elder_id == 1).first()
+    assert med is not None and sched is not None
+
+    log = MedicineLog(
+        elder_id=1,
+        medicine_id=med.id,
+        schedule_id=sched.id,
+        scheduled_for=now,
+        next_reminder_at=now,
+        status=MedicineStatus.PENDING,
+    )
+    db_session.add(log)
+    db_session.commit()
+    db_session.refresh(log)
+
+    ask_next = client_no_scheduler.post(
+        "/api/voice/command",
+        json={"transcript": "When is my next medicine?", "locale": "en-IN"},
+    )
+    assert ask_next.status_code == 200
+    assert ask_next.json()["intent"] == "MEDICINE_STATUS"
+    assert ask_next.json()["state"] == "AWAITING_CONFIRMATION"
+    assert med.name in ask_next.json()["reply_text"]
+
+    which = client_no_scheduler.post(
+        "/api/voice/command",
+        json={"transcript": "Which medicine?", "locale": "en-IN"},
+    )
+    assert which.status_code == 200
+    assert which.json()["state"] == "AWAITING_CONFIRMATION"
+    assert med.name in which.json()["reply_text"]
+
+    yes = client_no_scheduler.post(
+        "/api/voice/command",
+        json={"transcript": "yes", "locale": "en-IN"},
+    )
+    assert yes.status_code == 200
+    assert yes.json()["intent"] == "TAKEN"
+    assert yes.json()["action_result"]["status"] == "TAKEN"
+    db_session.refresh(log)
+    assert log.status == MedicineStatus.TAKEN
+    assert log.response_method == "voice"

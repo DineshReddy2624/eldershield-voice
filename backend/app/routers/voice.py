@@ -34,6 +34,7 @@ from app.services.voice.conversation_manager import (
     reset_voice_session,
 )
 from app.services.voice.language_processor import SUPPORTED_LANGUAGES
+from app.services.voice.providers import get_provider_capabilities
 
 router = APIRouter(prefix="/api/voice", tags=["Voice"])
 
@@ -177,3 +178,9 @@ def voice_session_reset(
         last_intent=session.last_intent,
         updated_at=session.updated_at,
     )
+
+
+@router.get("/providers")
+def list_voice_providers():
+    """Report modular ASR/TTS provider interfaces and truthful local availability."""
+    return get_provider_capabilities()

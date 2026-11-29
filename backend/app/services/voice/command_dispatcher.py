@@ -193,8 +193,22 @@ def process_voice_command(
             reply = render_reply(lang, "medicine_taken_confirm", name=chosen.name)
             return _finish(session, intent="TAKEN", confidence=effective_conf, lang=lang, reply_text=reply)
 
-    # Handle yes/no confirmation when awaiting confirmation
+    # Handle yes/no confirmation or follow-up question when awaiting confirmation
     if session.state == "AWAITING_CONFIRMATION":
+        if intent == "MEDICINE_STATUS" and session.pending_medicine_name:
+            reply = render_reply(
+                lang,
+                "medicine_single",
+                name=session.pending_medicine_name,
+                dosage="",
+            )
+            return _finish(
+                session,
+                intent="MEDICINE_STATUS",
+                confidence=effective_conf,
+                lang=lang,
+                reply_text=reply,
+            )
         if intent == "CONFIRM_YES":
             return _execute_confirmed_action(
                 session=session,
@@ -295,6 +309,8 @@ def process_voice_command(
             return _finish(session, intent="MEDICINE_STATUS", confidence=effective_conf, lang=lang, reply_text=render_reply(lang, "medicine_none"))
         if len(pending) == 1:
             med = pending[0]
+            session.state = "AWAITING_CONFIRMATION"
+            session.pending_action = "TAKEN"
             session.pending_medicine_log_id = med.active_log_id
             session.pending_medicine_name = med.name
             reply = render_reply(lang, "medicine_single", name=med.name, dosage=med.dosage_label)

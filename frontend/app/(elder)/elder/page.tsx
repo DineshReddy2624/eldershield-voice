@@ -19,6 +19,7 @@ import { SosButton } from "@/components/elder/SosButton";
 import { StateBanner } from "@/components/elder/StateBanner";
 import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { BigButton } from "@/components/ui/BigButton";
+import { speakActionFeedback } from "@/lib/voice/actionFeedback";
 import {
   cancelSos,
   getElderCheckinStatus,
@@ -123,89 +124,6 @@ export default function ElderMainPage() {
       setRealMedicines(meds.items);
       setRealSchedules(scheds);
       setCheckinStatus(chk.status);
-
-      // Allow re-prompting if a LATER log transitions back to PENDING after 10 minutes
-      for (const m of meds.items) {
-        if (m.active_log_id != null && m.today_status === "LATER") {
-          promptedLogIdsRef.current.delete(m.active_log_id);
-        }
-      }
-
-      // Automatically notify & prompt when a scheduled medicine becomes due (PENDING with active_log_id)
-      const dueMed = meds.items.find(
-        (m) =>
-          m.active_log_id != null &&
-          m.today_status === "PENDING" &&
-          !promptedLogIdsRef.current.has(m.active_log_id)
-      );
-      if (
-        dueMed &&
-        dueMed.active_log_id != null &&
-        (ctx.state === "idle" || ctx.state === "confirmed")
-      ) {
-        const logId = dueMed.active_log_id;
-        promptedLogIdsRef.current.add(logId);
-        setActiveMedicineLogId(logId);
-        const matchingSched = scheds.find((s) => s.medicine_id === dueMed.id);
-        setActiveScheduledTime(matchingSched?.scheduled_time);
-
-        dispatch({
-          type: "SHOW_MEDICINE",
-          scheduleId: String(logId),
-          label: dueMed.dosage_label
-            ? `${dueMed.name} (${dueMed.dosage_label})`
-            : dueMed.name,
-        });
-
-        reportMedicineDelivery(logId, "delivered_to_active_session").catch(() => {});
-        playReminderChime();
-        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-          navigator.vibrate([300, 150, 300]);
-        }
-        if (typeof Notification !== "undefined") {
-          if (Notification.permission === "granted") {
-            setNotifDenied(false);
-            new Notification("ElderShield Medicine Reminder", {
-              body: `${dueMed.name} (${matchingSched?.scheduled_time ?? "Now"}) — ${t.medicineQuestion}`,
-            });
-          } else if (Notification.permission === "denied") {
-            setNotifDenied(true);
-            reportMedicineDelivery(logId, "notification_permission_denied").catch(() => {});
-          }
-        }
-
-        const spokenPrompt = buildLocalizedMedicineReminder(dueMed.name);
-        reportMedicineDelivery(logId, "speech_started").catch(() => {});
-        speakText(spokenPrompt, language).then(() => {
-          reportMedicineDelivery(logId, "speech_completed").catch(() => {});
-          setAutoListenKey((k) => k + 1);
-        });
-      } else if (
-        chk.status === "PENDING" &&
-        (ctx.state === "idle" || ctx.state === "confirmed")
-      ) {
-        const todayKey = new Date().toISOString().slice(0, 10);
-        const dueCheckin = scheds.find(
-          (s) => s.kind === "CHECKIN" && s.enabled && isScheduleTimeReached(s.scheduled_time)
-        );
-        if (dueCheckin && promptedCheckinDateRef.current !== todayKey) {
-          promptedCheckinDateRef.current = todayKey;
-          dispatch({
-            type: "SHOW_CHECKIN",
-            scheduleId: String(dueCheckin.id),
-            label: t.checkinQuestion,
-          });
-          playReminderChime();
-          if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-            new Notification("ElderShield Daily Check-in", {
-              body: t.checkinQuestion,
-            });
-          }
-          speakText(t.checkinQuestion, language).then(() => {
-            setAutoListenKey((k) => k + 1);
-          });
-        }
-      }
     } catch {
       // Ignore offline/transient errors
     }
@@ -364,15 +282,16 @@ export default function ElderMainPage() {
   function handleSosPress() {
     stopSpeaking();
     dispatch({ type: "TAP_SOS", countdownSeconds: demoMode ? 3 : 5 });
+    speakActionFeedback("sos", language);
   }
 
   async function handleCancelSos() {
     stopSpeaking();
     if (ctx.incidentId) {
-      cancelSos(ctx.incidentId).catch(() => {});
+      await cancelSos(ctx.incidentId).catch(() => {});
     }
     dispatch({ type: "CANCEL_SOS" });
-    await speakLine(t.ready, null, language);
+    await speakActionFeedback("cancel_sos", language);
   }
 
   function getBannerText(): string {
@@ -700,7 +619,7 @@ export default function ElderMainPage() {
               onClick={async () => {
                 await respondElderCheckin(elderId).catch(() => {});
                 dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-                await speakLine(t.confirmed, null, language);
+                await speakActionFeedback("safe", language);
                 refreshElderScheduleData();
               }}
             />
@@ -715,7 +634,7 @@ export default function ElderMainPage() {
                   scheduleId: String(firstMed?.id ?? "sched-1"),
                   label: firstMed?.name ?? "Morning Tablet",
                 });
-                speakLine(t.medicineQuestion, null, language);
+                speakActionFeedback("medicine_check", language);
               }}
             />
           </div>
