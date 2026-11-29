@@ -14,30 +14,25 @@ jobs:
     name: OPEN PR TO MAIN
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
       - name: Open Pull Request to main if needed
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git fetch origin main "${GITHUB_REF_NAME}"
-          AHEAD=$(git rev-list --count "origin/main..origin/${GITHUB_REF_NAME}")
+          AHEAD=$(gh api "repos/${{ github.repository }}/compare/main...${{ github.ref_name }}" --jq '.ahead_by')
           if [ "$AHEAD" -eq 0 ]; then
-            echo "Branch ${GITHUB_REF_NAME} has no new commits ahead of main. Skipping PR."
+            echo "Branch ${{ github.ref_name }} has no new commits ahead of main. Skipping PR."
             exit 0
           fi
 
-          EXISTING=$(gh pr list --head "${GITHUB_REF_NAME}" --base main --state open --json number --jq '.[0].number // empty')
+          EXISTING=$(gh pr list -R "${{ github.repository }}" --head "${{ github.ref_name }}" --base main --state open --json number --jq '.[0].number // empty')
           if [ -n "$EXISTING" ]; then
-            echo "Open PR #${EXISTING} already exists for ${GITHUB_REF_NAME} -> main."
+            echo "Open PR #${EXISTING} already exists for ${{ github.ref_name }} -> main."
             exit 0
           fi
 
           gh pr create \
+            -R "${{ github.repository }}" \
             --base main \
-            --head "${GITHUB_REF_NAME}" \
-            --title "Merge ${GITHUB_REF_NAME} into main" \
-            --body "Automated PR created on push to \`${GITHUB_REF_NAME}\`. Review and merge to deploy to \`main\`."
+            --head "${{ github.ref_name }}" \
+            --title "Merge ${{ github.ref_name }} into main" \
+            --body "Automated PR created on push to \`${{ github.ref_name }}\`. Review and merge to deploy to \`main\`."
