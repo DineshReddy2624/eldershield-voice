@@ -56,9 +56,17 @@ export default function ElderMainPage() {
   const unlockAudio = useElderStore((s) => s.unlockAudio);
   const setMicPermission = useElderStore((s) => s.setMicPermission);
 
+  const [ctx, dispatch] = useReducer(elderReducer, {
+    ...initialElderContext,
+    language,
+  });
+  const t = getMessages(language);
+
   const [realMedicines, setRealMedicines] = useState<BackendMedicineItem[]>([]);
   const [realSchedules, setRealSchedules] = useState<BackendScheduleItem[]>([]);
   const [checkinStatus, setCheckinStatus] = useState<string>("PENDING");
+  const [activeMedicineLogId, setActiveMedicineLogId] = useState<number | null>(null);
+  const promptedLogIdsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     if (!elderDeviceToken) return;
@@ -81,6 +89,37 @@ export default function ElderMainPage() {
       setRealMedicines(meds.items);
       setRealSchedules(scheds);
       setCheckinStatus(chk.status);
+
+      // Automatically notify & prompt when a scheduled medicine becomes due (PENDING with active_log_id)
+      const dueMed = meds.items.find(
+        (m) =>
+          m.active_log_id != null &&
+          m.today_status === "PENDING" &&
+          !promptedLogIdsRef.current.has(m.active_log_id)
+      );
+      if (dueMed && dueMed.active_log_id != null && ctx.state === "idle") {
+        promptedLogIdsRef.current.add(dueMed.active_log_id);
+        setActiveMedicineLogId(dueMed.active_log_id);
+        dispatch({
+          type: "SHOW_MEDICINE",
+          scheduleId: String(dueMed.active_log_id),
+          label: dueMed.dosage_label
+            ? `${dueMed.name} (${dueMed.dosage_label})`
+            : dueMed.name,
+        });
+        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+          navigator.vibrate([300, 150, 300]);
+        }
+        if (
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted"
+        ) {
+          new Notification("ElderShield Medicine Reminder", {
+            body: `${dueMed.name} — ${t.medicineQuestion}`,
+          });
+        }
+        speakLine(`${t.medicineQuestion} ${dueMed.name}`, null, language);
+      }
     } catch {
       // Ignore offline/transient errors
     }
@@ -88,19 +127,13 @@ export default function ElderMainPage() {
 
   useEffect(() => {
     refreshElderScheduleData();
-    const timer = setInterval(refreshElderScheduleData, 8000);
+    const timer = setInterval(refreshElderScheduleData, 3000);
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [elderId, elderDeviceToken]);
-
-  const [ctx, dispatch] = useReducer(elderReducer, {
-    ...initialElderContext,
-    language,
-  });
+  }, [elderId, elderDeviceToken, ctx.state, language]);
 
   const recorderRef = useRef<RecorderHandle | null>(null);
   const sosSentRef = useRef(false);
-  const t = getMessages(language);
 
   useEffect(() => {
     dispatch({ type: "SET_LANGUAGE", language });
@@ -401,13 +434,23 @@ export default function ElderMainPage() {
           label={ctx.scheduleLabel ?? ""}
           takenText={t.taken}
           laterText={t.later}
-          onTaken={() => {
+          onTaken={async () => {
+            if (activeMedicineLogId != null) {
+              await respondElderMedicine(activeMedicineLogId, "TAKEN").catch(() => {});
+              setActiveMedicineLogId(null);
+            }
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-            speakLine(t.confirmed, null, language);
+            await speakLine(t.confirmed, null, language);
+            refreshElderScheduleData();
           }}
-          onLater={() => {
+          onLater={async () => {
+            if (activeMedicineLogId != null) {
+              await respondElderMedicine(activeMedicineLogId, "LATER").catch(() => {});
+              setActiveMedicineLogId(null);
+            }
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-            speakLine(t.confirmed, null, language);
+            await speakLine(t.confirmed, null, language);
+            refreshElderScheduleData();
           }}
         />
       )}
