@@ -1,4 +1,4 @@
-"""Voice intent interpretation stub and service-layer confidence/context enforcement."""
+"""Multilingual voice intent interpretation and confidence/context enforcement."""
 
 from dataclasses import dataclass
 import logging
@@ -6,6 +6,7 @@ from typing import Dict
 
 from app.config import Settings
 from app.schemas.voice import VoiceInterpretRequest, VoiceInterpretResponse
+from app.services.voice.intent_engine import match_intent
 
 logger = logging.getLogger("eldershield.voice")
 
@@ -39,17 +40,19 @@ class IntentResult:
 def interpret(
     transcript: str, locale: str, context: str, confidence: float
 ) -> IntentResult:
-    """
-    Multilingual intent engine stub returning UNKNOWN.
-
-    Person C will replace the internals with local phrase matching while keeping
-    this exact function signature.
-    """
-    _ = (transcript, locale, context)
+    """Evaluate transcript using local multilingual phrase matching (no external AI APIs)."""
+    _ = context
+    matched = match_intent(transcript=transcript, locale=locale, base_confidence=confidence)
+    if matched.intent not in _DEFAULT_REPLY_KEYS:
+        return IntentResult(
+            intent="UNKNOWN",
+            confidence=confidence,
+            spoken_reply_key="voice.unknown",
+        )
     return IntentResult(
-        intent="UNKNOWN",
-        confidence=confidence,
-        spoken_reply_key="voice.unknown",
+        intent=matched.intent,
+        confidence=matched.confidence,
+        spoken_reply_key=_DEFAULT_REPLY_KEYS[matched.intent],
     )
 
 

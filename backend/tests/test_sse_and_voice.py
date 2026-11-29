@@ -159,11 +159,11 @@ def test_voice_stub_and_context_gating_and_confidence_threshold(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stub returns UNKNOWN; context gating and VOICE_CONFIDENCE_THRESHOLD are enforced cleanly."""
+    """Unknown transcript returns UNKNOWN; real phrase matches HELP; context gating & threshold enforced."""
     stub_resp = client_no_scheduler.post(
         "/api/voice/interpret",
         json={
-            "transcript": "help me please",
+            "transcript": "asdf qwerty xyz",
             "locale": "te-IN",
             "context": "NONE",
             "confidence": 0.95,
@@ -172,6 +172,18 @@ def test_voice_stub_and_context_gating_and_confidence_threshold(
     assert stub_resp.status_code == 200
     assert stub_resp.json()["intent"] == "UNKNOWN"
     assert stub_resp.json()["spoken_reply_key"] == "voice.unknown"
+
+    help_resp = client_no_scheduler.post(
+        "/api/voice/interpret",
+        json={
+            "transcript": "help me please",
+            "locale": "en-IN",
+            "context": "NONE",
+            "confidence": 0.95,
+        },
+    )
+    assert help_resp.status_code == 200
+    assert help_resp.json()["intent"] == "HELP"
     assert db_session.query(SosIncident).count() == 0
 
     contexts = ["NONE", "MEDICINE_PROMPT", "CHECKIN_PROMPT", "SOS_CANCEL_WINDOW"]

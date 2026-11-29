@@ -1,0 +1,108 @@
+"""Natural-language spoken response templates in en, te, hi, and ta."""
+
+from typing import Dict
+
+TEMPLATES: Dict[str, Dict[str, str]] = {
+    "en": {
+        "greeting": "Hello {elder_name}. I can help with your medicines, daily safety check-in, family contacts, or emergency help.",
+        "unknown": "Sorry, I could not understand. Please say that again or use the button on your screen.",
+        "sos_started": "Emergency alert started. Say cancel within {seconds} seconds if you do not need help.",
+        "sos_cancelled": "Emergency alert cancelled. You are safe.",
+        "help_confirm": "Do you need emergency assistance? Say yes to alert your family, or no to cancel.",
+        "medicine_none": "You have no pending medicine reminders right now.",
+        "medicine_single": "Your scheduled medicine is {name} ({dosage}). Have you taken it? Say yes or remind me later.",
+        "medicine_multiple": "You have {count} pending medicines: {names}. Which medicine did you take?",
+        "medicine_taken_confirm": "Would you like me to record that you have taken {name}?",
+        "medicine_taken_done": "Recorded. {name} is marked as taken.",
+        "medicine_later_done": "Okay, I will remind you again in {minutes} minutes.",
+        "checkin_safe_done": "Thank you. I have recorded that you are safe today.",
+        "contact_info": "Your primary emergency contact is {name}. You can tap Call on screen to open your phone dialer.",
+        "contact_none": "No emergency contacts are configured yet. Please ask your family to add one.",
+        "schedule_summary": "You have {med_count} pending medicine reminders and your daily check-in is {checkin_status}.",
+        "language_changed": "Language updated to {language_name}.",
+        "language_prompt": "Please say English, Telugu, Hindi, or Tamil to change your language.",
+        "slower_enabled": "Okay, I will speak more slowly now.",
+        "time_date": "Today is {date_str}, and the time is {time_str}.",
+        "navigate": "Opening {destination}.",
+        "cancelled": "Okay, cancelled.",
+    },
+    "te": {
+        "greeting": "నమస్కారం {elder_name}. మీ మందులు, రోజువారీ క్షేమ సమాచారం, కుటుంబ సంప్రదింపులు లేదా అత్యవసర సహాయంలో నేను సహాయం చేయగలను.",
+        "unknown": "క్షమించండి, నాకు అర్థం కాలేదు. దయచేసి మళ్ళీ చెప్పండి లేదా స్క్రీన్ పై బటన్ నొక్కండి.",
+        "sos_started": "అత్యవసర హెచ్చరిక మొదలైంది. సహాయం అవసరం లేకపోతే {seconds} సెకన్లలో రద్దు అని చెప్పండి.",
+        "sos_cancelled": "అత్యవసర హెచ్చరిక రద్దు చేయబడింది.",
+        "help_confirm": "మీకు అత్యవసర సహాయం కావాలా? మీ కుటుంబానికి తెలియజేయడానికి అవును అని చెప్పండి.",
+        "medicine_none": "ఇప్పుడు పెండింగ్‌లో ఉన్న మందుల రిమైండర్లు లేవు.",
+        "medicine_single": "మీరు వేసుకోవాల్సిన మందు {name} ({dosage}). మీరు వేసుకున్నారా? అవును లేదా తర్వాత గుర్తు చేయి అని చెప్పండి.",
+        "medicine_multiple": "మీకు {count} మందులు పెండింగ్‌లో ఉన్నాయి: {names}. ఏ మందు వేసుకున్నారో చెప్పండి.",
+        "medicine_taken_confirm": "{name} మందు వేసుకున్నారని నమోదు చేయమంటారా?",
+        "medicine_taken_done": "నమోదు చేయబడింది. {name} వేసుకున్నట్లు గుర్తించాము.",
+        "medicine_later_done": "సరే, {minutes} నిమిషాల్లో మళ్ళీ గుర్తు చేస్తాను.",
+        "checkin_safe_done": "ధన్యవాదాలు. మీరు ఈరోజు క్షేమంగా ఉన్నారని నమోదు చేశాము.",
+        "contact_info": "మీ ముఖ్యమైన కుటుంబ సంప్రదింపు {name}. కాల్ చేయడానికి స్క్రీన్ పై బటన్ నొక్కండి.",
+        "contact_none": "ఇంకా కుటుంబ సంప్రదింపు నంబర్లు జత చేయలేదు.",
+        "schedule_summary": "మీకు {med_count} మందుల రిమైండర్లు ఉన్నాయి. రోజువారీ చెక్-ఇన్ స్థితి: {checkin_status}.",
+        "language_changed": "భాష {language_name}కు మార్చబడింది.",
+        "language_prompt": "దయచేసి తెలుగు, హిందీ, తమిళం లేదా ఇంగ్లీష్ అని చెప్పండి.",
+        "slower_enabled": "సరే, నేను ఇకపై నెమ్మదిగా మాట్లాడతాను.",
+        "time_date": "ఈరోజు {date_str}, సమయం {time_str}.",
+        "navigate": "{destination} తెరుస్తున్నాను.",
+        "cancelled": "సరే, రద్దు చేయబడింది.",
+    },
+    "hi": {
+        "greeting": "नमस्ते {elder_name}. मैं आपकी दवाइयों, दैनिक सुरक्षा जांच, परिवार के संपर्क और आपातकालीन मदद में सहायता कर सकता हूँ।",
+        "unknown": "माफ कीजिए, मैं समझ नहीं पाया। कृपया दोबारा बोलें या स्क्रीन पर बटन दबाएँ।",
+        "sos_started": "आपातकालीन अलर्ट शुरू हो गया है। मदद नहीं चाहिए तो {seconds} सेकंड में रद्द करें बोलें।",
+        "sos_cancelled": "आपातकालीन अलर्ट रद्द कर दिया गया है।",
+        "help_confirm": "क्या आपको आपातकालीन मदद चाहिए? परिवार को सूचित करने के लिए हाँ बोलें।",
+        "medicine_none": "अभी कोई बकाया दवाई रिमाइंडर नहीं है।",
+        "medicine_single": "आपकी दवाई {name} ({dosage}) है। क्या आपने इसे ले लिया है? हाँ या बाद में याद दिलाओ बोलें।",
+        "medicine_multiple": "आपकी {count} दवाइयाँ बाकी हैं: {names}. आपने कौन सी दवाई ली है?",
+        "medicine_taken_confirm": "क्या मैं दर्ज कर दूँ कि आपने {name} ले ली है?",
+        "medicine_taken_done": "दर्ज हो गया। {name} ली गई के रूप में अंकित है।",
+        "medicine_later_done": "ठीक है, मैं आपको {minutes} मिनट में फिर से याद दिलाऊँगा।",
+        "checkin_safe_done": "धन्यवाद। मैंने दर्ज कर लिया है कि आप आज सुरक्षित हैं।",
+        "contact_info": "आपका मुख्य आपातकालीन संपर्क {name} है। कॉल करने के लिए स्क्रीन पर बटन दबाएँ।",
+        "contact_none": "अभी कोई आपातकालीन संपर्क नहीं जोड़ा गया है।",
+        "schedule_summary": "आपकी {med_count} दवाइयाँ बाकी हैं और दैनिक जांच की स्थिति {checkin_status} है।",
+        "language_changed": "भाषा {language_name} में बदल दी गई है।",
+        "language_prompt": "कृपया हिंदी, तेलुगु, तमिल या अंग्रेजी बोलें।",
+        "slower_enabled": "ठीक है, अब मैं धीरे बोलूँगा।",
+        "time_date": "आज की तारीख {date_str} है और समय {time_str} है।",
+        "navigate": "{destination} खोल रहा हूँ।",
+        "cancelled": "ठीक है, रद्द कर दिया गया।",
+    },
+    "ta": {
+        "greeting": "வணக்கம் {elder_name}. உங்கள் மருந்துகள், தினசரி நல விசாரிப்பு, குடும்பத் தொடர்புகள் மற்றும் அவசர உதவியில் நான் உதவ முடியும்.",
+        "unknown": "மன்னிக்கவும், எனக்குப் புரியவில்லை. தயவுசெய்து மீண்டும் சொல்லுங்கள் அல்லது திரையில் உள்ள பொத்தானை அழுத்துங்கள்.",
+        "sos_started": "அவசர எச்சரிக்கை தொடங்கப்பட்டது. உதவி தேவையில்லை என்றால் {seconds} வினாடிகளில் ரத்து செய் எனச் சொல்லுங்கள்.",
+        "sos_cancelled": "அவசர எச்சரிக்கை ரத்து செய்யப்பட்டது.",
+        "help_confirm": "உங்களுக்கு அவசர உதவி தேவையா? குடும்பத்திற்குத் தெரிவிக்க ஆம் எனச் சொல்லுங்கள்.",
+        "medicine_none": "இப்போது நிலுவையில் உள்ள மருந்து நினைவூட்டல்கள் இல்லை.",
+        "medicine_single": "உங்கள் மருந்து {name} ({dosage}). அதை எடுத்துவிட்டீர்களா? ஆம் அல்லது பிறகு நினைவூட்டு எனச் சொல்லுங்கள்.",
+        "medicine_multiple": "உங்களுக்கு {count} மருந்துகள் உள்ளன: {names}. எந்த மருந்தை எடுத்தீர்கள்?",
+        "medicine_taken_confirm": "{name} மருந்தை எடுத்துவிட்டீர்கள் எனப் பதிவு செய்யட்டுமா?",
+        "medicine_taken_done": "பதிவு செய்யப்பட்டது. {name} எடுக்கப்பட்டதாகக் குறிக்கப்பட்டது.",
+        "medicine_later_done": "சரி, {minutes} நிமிடங்களில் மீண்டும் நினைவூட்டுகிறேன்.",
+        "checkin_safe_done": "நன்றி. நீங்கள் இன்று நலமாக இருப்பதாகப் பதிவு செய்யப்பட்டது.",
+        "contact_info": "உங்கள் முதன்மை அவசரத் தொடர்பு {name}. அழைக்க திரையில் உள்ள பொத்தானை அழுத்தவும்.",
+        "contact_none": "இன்னும் அவசரத் தொடர்புகள் சேர்க்கப்படவில்லை.",
+        "schedule_summary": "உங்களுக்கு {med_count} மருந்து நினைவூட்டல்கள் உள்ளன. தினசரி நிலை: {checkin_status}.",
+        "language_changed": "மொழி {language_name} ஆக மாற்றப்பட்டது.",
+        "language_prompt": "தயவுசெய்து தமிழ், தெலுங்கு, இந்தி அல்லது ஆங்கிலம் எனச் சொல்லுங்கள்.",
+        "slower_enabled": "சரி, இனி மெதுவாகப் பேசுகிறேன்.",
+        "time_date": "இன்று {date_str}, நேரம் {time_str}.",
+        "navigate": "{destination} திறக்கப்படுகிறது.",
+        "cancelled": "சரி, ரத்து செய்யப்பட்டது.",
+    },
+}
+
+
+def render_reply(lang: str, key: str, **kwargs: object) -> str:
+    """Render a localized spoken response template safely."""
+    lang_map = TEMPLATES.get(lang, TEMPLATES["en"])
+    template = lang_map.get(key, TEMPLATES["en"].get(key, TEMPLATES["en"]["unknown"]))
+    try:
+        return template.format(**kwargs)
+    except KeyError:
+        return template

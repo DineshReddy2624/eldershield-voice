@@ -48,9 +48,9 @@ export function SetupStepper() {
         language,
         sharing_enabled: sharingEnabled,
       });
-      setElderId(created.id);
+      setElderId(String(created.id));
       if (created.pairing_code) setPairingCode(created.pairing_code);
-      setElder(created.id, created.name, created.language);
+      setElder(String(created.id), created.display_name, created.language);
       setStep(2);
     } catch {
       setToast({ msg: "Could not save elder details.", tone: "warn" });

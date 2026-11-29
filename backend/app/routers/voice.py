@@ -1,10 +1,39 @@
-"""Voice transcript interpretation endpoint."""
+"""Voice transcript interpretation and full voice assistant command endpoints."""
 
-from fastapi import APIRouter, Depends
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.schemas.voice import VoiceInterpretRequest, VoiceInterpretResponse
+from app.core.deps import get_optional_elder_device
+from app.database.session import get_db
+from app.models import ElderDevice, User
+from app.schemas.voice import (
+    VoiceActionRequest,
+    VoiceCommandRequest,
+    VoiceCommandResponse,
+    VoiceInterpretRequest,
+    VoiceInterpretResponse,
+    VoiceLanguageInfo,
+    VoiceLanguagesResponse,
+    VoiceSessionResponse,
+)
+from app.services.elder_service import (
+    get_optional_current_user,
+    resolve_query_elder_access,
+)
 from app.services.intent import interpret_voice_command
+from app.services.voice.command_dispatcher import (
+    cancel_pending_voice_action,
+    confirm_pending_voice_action,
+    process_voice_command,
+)
+from app.services.voice.conversation_manager import (
+    get_voice_session,
+    reset_voice_session,
+)
+from app.services.voice.language_processor import SUPPORTED_LANGUAGES
 
 router = APIRouter(prefix="/api/voice", tags=["Voice"])
 
@@ -16,3 +45,135 @@ def interpret_voice(
 ) -> VoiceInterpretResponse:
     """Interpret transcript, locale, and context into a gated intent without side effects."""
     return interpret_voice_command(payload=payload, settings=settings)
+
+
+@router.post("/command", response_model=VoiceCommandResponse)
+def voice_command(
+    payload: VoiceCommandRequest,
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VoiceCommandResponse:
+    """Process a spoken command through intent matching, conversation state, and real backend actions."""
+    elder = resolve_query_elder_access(
+        elder_id=payload.elder_id, user=user, db=db, settings=settings, device=device
+    )
+    return process_voice_command(
+        payload=payload,
+        elder=elder,
+        user=user,
+        device=device,
+        db=db,
+        settings=settings,
+    )
+
+
+@router.post("/confirm", response_model=VoiceCommandResponse)
+def voice_confirm(
+    payload: VoiceActionRequest | None = None,
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VoiceCommandResponse:
+    """Confirm the pending voice assistant action."""
+    elder = resolve_query_elder_access(
+        elder_id=payload.elder_id if payload else None,
+        user=user,
+        db=db,
+        settings=settings,
+        device=device,
+    )
+    return confirm_pending_voice_action(
+        elder=elder, user=user, device=device, db=db, settings=settings
+    )
+
+
+@router.post("/cancel", response_model=VoiceCommandResponse)
+def voice_cancel(
+    payload: VoiceActionRequest | None = None,
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VoiceCommandResponse:
+    """Cancel a pending voice confirmation or active SOS in the cancel window."""
+    elder = resolve_query_elder_access(
+        elder_id=payload.elder_id if payload else None,
+        user=user,
+        db=db,
+        settings=settings,
+        device=device,
+    )
+    return cancel_pending_voice_action(
+        elder=elder, user=user, device=device, db=db, settings=settings
+    )
+
+
+@router.get("/languages", response_model=VoiceLanguagesResponse)
+def voice_languages() -> VoiceLanguagesResponse:
+    """Return supported regional languages and browser speech notes."""
+    return VoiceLanguagesResponse(
+        languages=[
+            VoiceLanguageInfo(
+                **item,
+                browser_note="Uses browser Web Speech API / SpeechSynthesis when available on the device.",
+            )
+            for item in SUPPORTED_LANGUAGES
+        ]
+    )
+
+
+@router.get("/session", response_model=VoiceSessionResponse)
+def voice_session(
+    elder_id: Optional[int] = Query(default=None, ge=1),
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VoiceSessionResponse:
+    """Return the current voice conversation state for an elder."""
+    elder = resolve_query_elder_access(
+        elder_id=elder_id, user=user, db=db, settings=settings, device=device
+    )
+    scope = f"device:{device.id}" if device else (f"user:{user.id}" if user else "demo")
+    session = get_voice_session(scope, elder.id)
+    return VoiceSessionResponse(
+        elder_id=session.elder_id,
+        state=session.state,
+        pending_action=session.pending_action,
+        pending_medicine_name=session.pending_medicine_name,
+        speech_rate=session.speech_rate,
+        last_intent=session.last_intent,
+        updated_at=session.updated_at,
+    )
+
+
+@router.post("/session/reset", response_model=VoiceSessionResponse)
+def voice_session_reset(
+    payload: VoiceActionRequest | None = None,
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> VoiceSessionResponse:
+    """Reset the voice conversation state back to IDLE."""
+    elder = resolve_query_elder_access(
+        elder_id=payload.elder_id if payload else None,
+        user=user,
+        db=db,
+        settings=settings,
+        device=device,
+    )
+    scope = f"device:{device.id}" if device else (f"user:{user.id}" if user else "demo")
+    session = reset_voice_session(scope, elder.id)
+    return VoiceSessionResponse(
+        elder_id=session.elder_id,
+        state=session.state,
+        pending_action=session.pending_action,
+        pending_medicine_name=session.pending_medicine_name,
+        speech_rate=session.speech_rate,
+        last_intent=session.last_intent,
+        updated_at=session.updated_at,
+    )

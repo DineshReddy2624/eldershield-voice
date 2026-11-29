@@ -1,0 +1,214 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { Mic, MicOff } from "lucide-react";
+import {
+  cancelVoiceAction,
+  confirmVoiceAction,
+  sendVoiceCommand,
+  type VoiceCommandResponse,
+} from "@/lib/api";
+import { getLocaleForLanguage } from "@/lib/voice/languageManager";
+import {
+  isSpeechRecognitionSupported,
+  startSpeechRecognition,
+  type RecognitionHandle,
+} from "@/lib/voice/speechRecognition";
+import { speakText, stopSpeech } from "@/lib/voice/speechSynthesis";
+import {
+  initialVoiceUiSession,
+  type VoiceUiSession,
+} from "@/lib/voice/voiceSessionManager";
+import { useElderStore } from "@/lib/store";
+import { VoiceControls } from "./VoiceControls";
+import { VoiceStatus } from "./VoiceStatus";
+
+interface VoiceAssistantProps {
+  elderNumericId?: number;
+  onActionCompleted?: (res: VoiceCommandResponse) => void;
+}
+
+export function VoiceAssistant({ elderNumericId, onActionCompleted }: VoiceAssistantProps) {
+  const router = useRouter();
+  const language = useElderStore((s) => s.language);
+  const setLanguage = useElderStore((s) => s.setLanguage);
+
+  const [session, setSession] = useState<VoiceUiSession>(initialVoiceUiSession);
+  const [speechSupported, setSpeechSupported] = useState<boolean>(true);
+  const handleRef = useRef<RecognitionHandle | null>(null);
+
+  useEffect(() => {
+    setSpeechSupported(isSpeechRecognitionSupported());
+  }, []);
+
+  async function applyBackendResponse(res: VoiceCommandResponse) {
+    if (res.language && res.language !== language) {
+      setLanguage(res.language);
+    }
+
+    const nextState =
+      res.state === "SOS_ACTIVE"
+        ? "sos_active"
+        : res.requires_confirmation
+          ? "confirmation_required"
+          : "speaking";
+
+    setSession((prev) => ({
+      ...prev,
+      state: nextState,
+      lastReply: res.reply_text,
+      pendingAction: res.pending_action ?? null,
+      speechRate: res.speech_rate,
+      errorMessage: null,
+    }));
+
+    onActionCompleted?.(res);
+
+    await speakText(res.reply_text, res.language || language, res.speech_rate);
+
+    setSession((prev) => ({
+      ...prev,
+      state:
+        prev.state === "speaking"
+          ? res.requires_confirmation
+            ? "confirmation_required"
+            : "completed"
+          : prev.state,
+    }));
+
+    if (res.navigation_target) {
+      router.push(res.navigation_target);
+    }
+  }
+
+  async function handleMicToggle() {
+    if (session.state === "listening") {
+      handleRef.current?.stop();
+      return;
+    }
+
+    stopSpeech();
+    setSession((prev) => ({
+      ...prev,
+      state: "listening",
+      errorMessage: null,
+    }));
+
+    const rec = startSpeechRecognition(language);
+    handleRef.current = rec;
+
+    try {
+      const { transcript, confidence } = await rec.promise;
+      handleRef.current = null;
+
+      setSession((prev) => ({
+        ...prev,
+        state: "processing",
+        lastTranscript: transcript,
+      }));
+
+      const res = await sendVoiceCommand({
+        transcript,
+        locale: getLocaleForLanguage(language),
+        confidence,
+        elder_id: elderNumericId,
+      });
+
+      await applyBackendResponse(res);
+    } catch (err) {
+      handleRef.current = null;
+      const msg = err instanceof Error ? err.message : "Voice command failed.";
+      setSession((prev) => ({
+        ...prev,
+        state: "error",
+        errorMessage: msg,
+      }));
+    }
+  }
+
+  async function handleRepeat() {
+    if (!session.lastReply) return;
+    setSession((prev) => ({ ...prev, state: "speaking" }));
+    await speakText(session.lastReply, language, session.speechRate);
+    setSession((prev) => ({ ...prev, state: "completed" }));
+  }
+
+  function handleToggleSlow() {
+    setSession((prev) => ({
+      ...prev,
+      speechRate: prev.speechRate === "slow" ? "normal" : "slow",
+    }));
+  }
+
+  async function handleConfirm() {
+    setSession((prev) => ({ ...prev, state: "processing" }));
+    try {
+      const res = await confirmVoiceAction(elderNumericId);
+      await applyBackendResponse(res);
+    } catch (err) {
+      setSession((prev) => ({
+        ...prev,
+        state: "error",
+        errorMessage: err instanceof Error ? err.message : "Could not confirm.",
+      }));
+    }
+  }
+
+  async function handleCancel() {
+    setSession((prev) => ({ ...prev, state: "processing" }));
+    try {
+      const res = await cancelVoiceAction(elderNumericId);
+      await applyBackendResponse(res);
+    } catch (err) {
+      setSession((prev) => ({
+        ...prev,
+        state: "error",
+        errorMessage: err instanceof Error ? err.message : "Could not cancel.",
+      }));
+    }
+  }
+
+  const isListening = session.state === "listening";
+
+  return (
+    <div className="flex flex-col gap-4">
+      <button
+        type="button"
+        onClick={handleMicToggle}
+        disabled={!speechSupported}
+        className={`flex min-h-[128px] w-full flex-col items-center justify-center gap-2 rounded-3xl px-6 py-5 text-white shadow-lg transition ${
+          isListening
+            ? "animate-pulse bg-[var(--color-danger)]"
+            : "bg-[var(--color-primary)]"
+        } disabled:opacity-60`}
+      >
+        {isListening ? (
+          <MicOff className="h-12 w-12" aria-hidden="true" />
+        ) : (
+          <Mic className="h-12 w-12" aria-hidden="true" />
+        )}
+        <span className="text-3xl font-extrabold">
+          {isListening ? "Tap to Stop" : "Tap & Speak"}
+        </span>
+        <span className="text-base font-medium opacity-90">
+          {speechSupported
+            ? "Ask about medicines, check-in, family, or help"
+            : "Browser speech unavailable — use buttons below"}
+        </span>
+      </button>
+
+      <VoiceStatus session={session} />
+
+      <VoiceControls
+        speechRate={session.speechRate}
+        hasReply={Boolean(session.lastReply)}
+        awaitingConfirmation={session.state === "confirmation_required"}
+        onRepeat={handleRepeat}
+        onToggleSlow={handleToggleSlow}
+        onConfirm={handleConfirm}
+        onCancel={handleCancel}
+      />
+    </div>
+  );
+}

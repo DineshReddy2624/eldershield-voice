@@ -15,11 +15,11 @@ import {
 } from "lucide-react";
 import { Countdown } from "@/components/elder/Countdown";
 import { MedicineCard } from "@/components/elder/MedicineCard";
-import { MicButton } from "@/components/elder/MicButton";
 import { SosButton } from "@/components/elder/SosButton";
 import { StateBanner } from "@/components/elder/StateBanner";
+import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { BigButton } from "@/components/ui/BigButton";
-import { cancelSos, interpretVoice, triggerSos } from "@/lib/api";
+import { cancelSos, getElderDeviceMe, triggerSos } from "@/lib/api";
 import {
   requestWakeLock,
   speakLine,
@@ -39,8 +39,22 @@ export default function ElderMainPage() {
   const audioUnlocked = useElderStore((s) => s.audioUnlocked);
   const micPermission = useElderStore((s) => s.micPermission);
   const demoMode = useElderStore((s) => s.demoMode);
+  const elderDeviceToken = useElderStore((s) => s.elderDeviceToken);
+  const clearElderDeviceSession = useElderStore((s) => s.clearElderDeviceSession);
+  const setElder = useElderStore((s) => s.setElder);
   const unlockAudio = useElderStore((s) => s.unlockAudio);
   const setMicPermission = useElderStore((s) => s.setMicPermission);
+
+  useEffect(() => {
+    if (!elderDeviceToken) return;
+    getElderDeviceMe()
+      .then((res) => {
+        setElder(String(res.elder.id), res.elder.display_name, res.elder.language);
+      })
+      .catch(() => {
+        clearElderDeviceSession();
+      });
+  }, [elderDeviceToken, setElder, clearElderDeviceSession]);
 
   const [ctx, dispatch] = useReducer(elderReducer, {
     ...initialElderContext,
@@ -171,7 +185,7 @@ export default function ElderMainPage() {
       recorderRef.current = null;
       dispatch({ type: "STOP_LISTENING" });
 
-      const result = await interpretVoice(clip.blob, clip.mimeType, language);
+      const result = { intent: "UNKNOWN" as const, reply_text: t.retry, reply_audio: null };
       dispatch({
         type: "VOICE_RESULT",
         intent: result.intent,
@@ -379,16 +393,9 @@ export default function ElderMainPage() {
         ctx.state === "retry" ||
         ctx.state === "confirmed") && (
         <div className="flex flex-col gap-4">
-          <SosButton label={t.sos} onPress={handleSosPress} />
+          <VoiceAssistant elderNumericId={Number(elderId.replace(/\D/g, "") || "1")} />
 
-          {micPermission === "granted" && (
-            <MicButton
-              label={ctx.state === "listening" ? t.listening : t.speak}
-              isListening={ctx.state === "listening"}
-              disabled={ctx.state === "processing"}
-              onPress={handleMicPress}
-            />
-          )}
+          <SosButton label={t.sos} onPress={handleSosPress} />
 
           <div className="grid grid-cols-2 gap-3">
             <BigButton

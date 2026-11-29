@@ -1,41 +1,102 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
+  Check,
   ExternalLink,
+  LogOut,
+  Plus,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Settings,
   ShieldCheck,
   ShieldOff,
+  Smartphone,
   Timer,
+  Trash2,
+  UserCheck,
   Wifi,
   WifiOff,
+  X,
 } from "lucide-react";
 import { StatusCard } from "@/components/family/StatusCard";
 import { Timeline } from "@/components/family/Timeline";
+import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { Toast } from "@/components/ui/Toast";
-import { createElder, resetDemoState } from "@/lib/api";
+import {
+  approvePairing,
+  createElder,
+  createPairingSession,
+  listElderDevices,
+  listElders,
+  listPendingPairings,
+  logoutAdult,
+  rejectPairing,
+  resetDemoState,
+  revokeElderDevice,
+  type BackendElder,
+  type ElderDeviceInfo,
+  type PairingCreateResponse,
+  type PairingPendingItem,
+} from "@/lib/api";
 import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
 import { useElderStore } from "@/lib/store";
 import { useIncidentStream } from "@/lib/useIncidentStream";
 
 export default function FamilyDashboardPage() {
   const elderId = useElderStore((s) => s.elderId);
+  const language = useElderStore((s) => s.language);
   const demoMode = useElderStore((s) => s.demoMode);
   const setDemoMode = useElderStore((s) => s.setDemoMode);
-  const { data, status, isReconnecting, error, refresh } =
-    useIncidentStream(elderId);
+  const setElder = useElderStore((s) => s.setElder);
+  const adultToken = useElderStore((s) => s.adultToken);
+  const adultUser = useElderStore((s) => s.adultUser);
+  const clearAdultSession = useElderStore((s) => s.clearAdultSession);
+
+  const { data, status, isReconnecting, error, refresh } = useIncidentStream(elderId);
   const [pushMessage, setPushMessage] = useState<string | null>(null);
   const [togglingShare, setTogglingShare] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const iosWarning = isIosNonStandalone();
 
+  const [elders, setElders] = useState<BackendElder[]>([]);
+  const [pendingPairings, setPendingPairings] = useState<PairingPendingItem[]>([]);
+  const [devices, setDevices] = useState<ElderDeviceInfo[]>([]);
+  const [qrPairing, setQrPairing] = useState<PairingCreateResponse | null>(null);
+  const [showAddElder, setShowAddElder] = useState(false);
+  const [newElderName, setNewElderName] = useState("");
+  const [newElderAge, setNewElderAge] = useState("");
+
+  const iosWarning = isIosNonStandalone();
   const latestIncident = data?.incidents[0];
   const sharingEnabled = data?.elder.sharing_enabled ?? true;
+  const numericElderId = Number(elderId.replace(/\D/g, "") || "1");
+
+  const loadAdultResources = useCallback(async () => {
+    if (!adultToken) return;
+    try {
+      const [elderList, pending, devList] = await Promise.all([
+        listElders(),
+        listPendingPairings(),
+        listElderDevices(numericElderId).catch(() => []),
+      ]);
+      setElders(elderList);
+      setPendingPairings(pending);
+      setDevices(devList);
+    } catch {
+      // Ignore transient errors during polling
+    }
+  }, [adultToken, numericElderId]);
+
+  useEffect(() => {
+    loadAdultResources();
+    if (!adultToken) return;
+    const timer = setInterval(loadAdultResources, 5000);
+    return () => clearInterval(timer);
+  }, [adultToken, loadAdultResources]);
 
   async function handleResetDemo() {
     setResetting(true);
@@ -68,11 +129,55 @@ export default function FamilyDashboardPage() {
     }
   }
 
+  async function handleAddElder(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newElderName.trim()) return;
+    const created = await createElder({
+      display_name: newElderName.trim(),
+      language,
+      age: newElderAge ? Number(newElderAge) : undefined,
+    });
+    setNewElderName("");
+    setNewElderAge("");
+    setShowAddElder(false);
+    setElder(String(created.id), created.display_name, created.language);
+    await loadAdultResources();
+    setToast(`Created elder profile: ${created.display_name}`);
+  }
+
+  async function handleGenerateQr() {
+    const res = await createPairingSession(numericElderId);
+    setQrPairing(res);
+  }
+
+  async function handleApprovePairing(pairingId: number) {
+    await approvePairing(pairingId);
+    setToast("Elder device approved and connected.");
+    await loadAdultResources();
+  }
+
+  async function handleRejectPairing(pairingId: number) {
+    await rejectPairing(pairingId);
+    setToast("Pairing request rejected.");
+    await loadAdultResources();
+  }
+
+  async function handleRevokeDevice(deviceId: number) {
+    await revokeElderDevice(numericElderId, deviceId);
+    setToast("Elder device revoked.");
+    await loadAdultResources();
+  }
+
+  async function handleLogout() {
+    await logoutAdult().catch(() => {});
+    clearAdultSession();
+  }
+
   return (
     <main className="mx-auto flex min-h-screen max-w-2xl flex-col gap-6 p-6">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-extrabold">Family Dashboard</h1>
+          <h1 className="text-3xl font-extrabold">Adult Dashboard</h1>
           <div className="mt-1 flex items-center gap-2 text-sm text-[var(--color-text-muted)]">
             {isReconnecting ? (
               <span className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-warn-bg)] px-2.5 py-1 font-bold text-[var(--color-warn)]">
@@ -92,6 +197,33 @@ export default function FamilyDashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {adultToken ? (
+            <>
+              <Link
+                href="/family/profile"
+                className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+              >
+                <UserCheck className="h-4 w-4" aria-hidden="true" />
+                <span>{adultUser?.full_name ?? "Profile"}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span>Sign Out</span>
+              </button>
+            </>
+          ) : (
+            <Link
+              href="/family/auth"
+              className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--color-primary)] px-3 py-2 text-sm font-bold text-white"
+            >
+              <UserCheck className="h-4 w-4" aria-hidden="true" />
+              <span>Sign In / Register</span>
+            </Link>
+          )}
           <button
             type="button"
             onClick={refresh}
@@ -165,6 +297,154 @@ export default function FamilyDashboardPage() {
         </div>
       </header>
 
+      {/* Pending Device Pairing Requests */}
+      {pendingPairings.length > 0 && (
+        <section className="flex flex-col gap-3 rounded-2xl border-2 border-[var(--color-primary)] bg-[var(--color-surface)] p-4">
+          <h2 className="text-lg font-extrabold">Pending Elder Device Requests</h2>
+          {pendingPairings.map((req) => (
+            <div key={req.pairing_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] p-3">
+              <div>
+                <p className="font-bold">
+                  An elder device is requesting connection to {req.elder_name}.
+                </p>
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Device: {req.device_name ?? "Elder Phone"}
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleApprovePairing(req.pairing_id)}
+                  className="flex items-center gap-1 rounded-xl bg-[var(--color-safe)] px-4 py-2 text-sm font-bold text-white"
+                >
+                  <Check className="h-4 w-4" />
+                  <span>Approve</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRejectPairing(req.pairing_id)}
+                  className="flex items-center gap-1 rounded-xl bg-[var(--color-warn-bg)] px-4 py-2 text-sm font-bold text-[var(--color-warn)]"
+                >
+                  <X className="h-4 w-4" />
+                  <span>Reject</span>
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Multi-Elder Selector & QR Pairing */}
+      {adultToken && (
+        <section className="flex flex-col gap-4 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-extrabold">Elder Profiles &amp; Device Pairing</h2>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowAddElder((v) => !v)}
+                className="flex items-center gap-1 rounded-xl border border-[var(--color-border)] px-3 py-1.5 text-sm font-bold"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add Elder</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleGenerateQr}
+                className="flex items-center gap-1 rounded-xl bg-[var(--color-primary)] px-3 py-1.5 text-sm font-bold text-white"
+              >
+                <QrCode className="h-4 w-4" />
+                <span>Connect Elder Phone</span>
+              </button>
+            </div>
+          </div>
+
+          {elders.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {elders.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  onClick={() => setElder(String(e.id), e.display_name, e.language)}
+                  className={`rounded-xl px-3 py-1.5 text-sm font-bold ${
+                    String(e.id) === String(numericElderId)
+                      ? "bg-[var(--color-primary)] text-white"
+                      : "border border-[var(--color-border)]"
+                  }`}
+                >
+                  {e.display_name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {showAddElder && (
+            <form onSubmit={handleAddElder} className="flex flex-wrap gap-2 border-t border-[var(--color-border)] pt-3">
+              <input
+                required
+                placeholder="Elder Full Name"
+                value={newElderName}
+                onChange={(e) => setNewElderName(e.target.value)}
+                className="flex-1 rounded-xl border border-[var(--color-border)] px-3 py-2 text-sm"
+              />
+              <input
+                type="number"
+                placeholder="Age"
+                value={newElderAge}
+                onChange={(e) => setNewElderAge(e.target.value)}
+                className="w-24 rounded-xl border border-[var(--color-border)] px-3 py-2 text-sm"
+              />
+              <button type="submit" className="rounded-xl bg-[var(--color-primary)] px-4 py-2 text-sm font-bold text-white">
+                Save Elder
+              </button>
+            </form>
+          )}
+
+          {qrPairing && (
+            <div className="flex flex-col items-center gap-3 rounded-xl border border-[var(--color-border)] p-4 text-center">
+              <p className="text-sm font-bold">
+                Scan this QR code or enter code on {qrPairing.elder_name}&apos;s phone:
+              </p>
+              <img
+                src={qrPairing.qr_svg_data_uri}
+                alt="Elder pairing QR code"
+                className="h-44 w-44 rounded-xl border bg-white p-2"
+              />
+              <p className="font-mono text-3xl font-extrabold tracking-widest">
+                {qrPairing.pairing_code}
+              </p>
+            </div>
+          )}
+
+          {devices.length > 0 && (
+            <div className="flex flex-col gap-2 border-t border-[var(--color-border)] pt-3">
+              <h3 className="text-sm font-bold text-[var(--color-text-muted)]">Connected Devices</h3>
+              {devices.map((d) => (
+                <div key={d.id} className="flex items-center justify-between rounded-xl border border-[var(--color-border)] px-3 py-2 text-sm">
+                  <div className="flex items-center gap-2">
+                    <Smartphone className="h-4 w-4" />
+                    <span className="font-semibold">{d.device_name}</span>
+                    <span className="text-xs text-[var(--color-text-muted)]">
+                      {d.is_active ? "Active" : "Revoked"}
+                    </span>
+                  </div>
+                  {d.is_active && (
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeDevice(d.id)}
+                      className="flex items-center gap-1 rounded-lg bg-[var(--color-warn-bg)] px-2.5 py-1 text-xs font-bold text-[var(--color-warn)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Revoke</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {iosWarning && (
         <p className="rounded-xl bg-[var(--color-warn-bg)] p-3 text-sm font-semibold text-[var(--color-warn)]">
           On iPhone (iOS 16.4+), push notifications only work after adding this
@@ -204,6 +484,12 @@ export default function FamilyDashboardPage() {
           ))}
         </section>
       )}
+
+      {/* Adult Voice Assistant */}
+      <section className="flex flex-col gap-2">
+        <h2 className="text-xl font-bold">Voice Status Assistant</h2>
+        <VoiceAssistant elderNumericId={numericElderId} onActionCompleted={() => refresh()} />
+      </section>
 
       {toast && (
         <Toast message={toast} tone="safe" onDismiss={() => setToast(null)} />

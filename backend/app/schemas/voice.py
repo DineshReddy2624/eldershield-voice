@@ -1,10 +1,10 @@
-"""Pydantic schemas for deterministic multilingual voice intent interpretation."""
+"""Pydantic schemas for multilingual voice intent interpretation and assistant commands."""
 
-from typing import Literal
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.core.time import UTCBaseModel
+from app.core.time import UTCBaseModel, UTCDatetime
 from app.schemas._validators import normalize_trimmed_text
 
 SupportedLocale = Literal["te-IN", "hi-IN", "ta-IN", "en-IN"]
@@ -42,3 +42,66 @@ class VoiceInterpretResponse(UTCBaseModel):
     intent: VoiceIntent
     confidence: float = Field(..., ge=0.0, le=1.0)
     spoken_reply_key: str = Field(..., min_length=1, max_length=120)
+
+
+class VoiceCommandRequest(BaseModel):
+    """Full voice assistant command payload connected to backend operations."""
+
+    transcript: str = Field(..., min_length=1, max_length=500)
+    locale: SupportedLocale = "en-IN"
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    elder_id: Optional[int] = Field(default=None, ge=1)
+
+    @field_validator("transcript")
+    @classmethod
+    def check_transcript(cls, value: str) -> str:
+        return normalize_trimmed_text(value, "transcript", min_length=1)
+
+
+class VoiceCommandResponse(BaseModel):
+    """Full voice assistant response with spoken text, state, and backend action result."""
+
+    intent: str
+    confidence: float
+    state: str
+    reply_text: str
+    speech_rate: str = "normal"
+    language: str
+    requires_confirmation: bool = False
+    pending_action: Optional[str] = None
+    navigation_target: Optional[str] = None
+    action_result: Optional[Dict[str, Any]] = None
+
+
+class VoiceActionRequest(BaseModel):
+    """Optional elder_id for confirm/cancel/reset voice session calls."""
+
+    elder_id: Optional[int] = Field(default=None, ge=1)
+
+
+class VoiceSessionResponse(UTCBaseModel):
+    """Current multi-turn voice conversation state."""
+
+    elder_id: int
+    state: str
+    pending_action: Optional[str] = None
+    pending_medicine_name: Optional[str] = None
+    speech_rate: str
+    last_intent: str
+    updated_at: UTCDatetime
+
+
+class VoiceLanguageInfo(BaseModel):
+    """Supported voice assistant language metadata."""
+
+    code: str
+    locale: str
+    name: str
+    native_name: str
+    browser_note: str
+
+
+class VoiceLanguagesResponse(BaseModel):
+    """List of supported languages for speech recognition and synthesis."""
+
+    languages: List[VoiceLanguageInfo]
