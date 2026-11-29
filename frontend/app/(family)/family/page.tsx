@@ -365,23 +365,33 @@ export default function FamilyDashboardPage() {
             </div>
           </div>
 
-          {elders.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {elders.map((e) => (
-                <button
-                  key={e.id}
-                  type="button"
-                  onClick={() => setElder(String(e.id), e.display_name, e.language)}
-                  className={`rounded-xl px-3 py-1.5 text-sm font-bold ${
-                    String(e.id) === String(numericElderId)
-                      ? "bg-[var(--color-primary)] text-white"
-                      : "border border-[var(--color-border)]"
-                  }`}
-                >
-                  {e.display_name}
-                </button>
-              ))}
+          {elders.length === 1 && (
+            <div className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 text-sm">
+              <span className="text-[var(--color-text-muted)]">Elder:</span>
+              <span className="font-extrabold">{elders[0].display_name}</span>
             </div>
+          )}
+
+          {elders.length > 1 && (
+            <label className="flex items-center gap-2 text-sm">
+              <span className="font-bold text-[var(--color-text-muted)]">Select Elder:</span>
+              <select
+                value={String(numericElderId)}
+                onChange={(ev) => {
+                  const chosen = elders.find((item) => String(item.id) === ev.target.value);
+                  if (chosen) {
+                    setElder(String(chosen.id), chosen.display_name, chosen.language);
+                  }
+                }}
+                className="flex-1 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+              >
+                {elders.map((e) => (
+                  <option key={e.id} value={String(e.id)}>
+                    {e.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
 
           {showAddElder && (
