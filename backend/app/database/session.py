@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Dict, Generator, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -56,17 +56,35 @@ def build_postgres_connect_args(pg_url: str) -> Dict[str, Any]:
     return connect_args
 
 
+def attach_sqlite_pragmas(target_engine: Engine) -> Engine:
+    """Enable foreign key enforcement and WAL journal mode on SQLite connections only."""
+    if target_engine.dialect.name != "sqlite":
+        return target_engine
+
+    @event.listens_for(target_engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA journal_mode=WAL")
+        finally:
+            cursor.close()
+
+    return target_engine
+
+
 def _build_sqlite_engine(sqlite_path: str) -> Engine:
     """Create a SQLite SQLAlchemy engine and ensure its parent directory exists."""
     db_file = Path(sqlite_path)
     if db_file.parent and str(db_file.parent) != ".":
         db_file.parent.mkdir(parents=True, exist_ok=True)
     sqlite_url = f"sqlite:///{db_file.as_posix()}"
-    return create_engine(
+    sqlite_engine = create_engine(
         sqlite_url,
         connect_args={"check_same_thread": False},
         future=True,
     )
+    return attach_sqlite_pragmas(sqlite_engine)
 
 
 def _build_postgres_engine(pg_url: str) -> Engine:
@@ -143,7 +161,7 @@ def create_database_engine(settings: Settings) -> Tuple[Engine, str]:
             )
 
     sqlite_engine = _build_sqlite_engine(settings.sqlite_path)
-    logger.info("Using SQLite database at %s.", settings.sqlite_path)
+    logger.info("Using SQLite database (%s).", Path(settings.sqlite_path).name)
     return sqlite_engine, "sqlite"
 
 
@@ -161,9 +179,37 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-def _ensure_user_auth_columns() -> None:
+def verify_database_mode(db: Session) -> Tuple[str, bool]:
+    """
+    Verify live database connectivity and return `(actual_mode, connected)`.
+
+    Never reports `'postgresql'` unless `SELECT 1` succeeds against the active bind.
+    """
+    dialect_mode = ACTIVE_DATABASE_MODE
+    try:
+        bind = db.get_bind()
+        if bind is not None:
+            dialect_name = bind.dialect.name.lower()
+            if dialect_name.startswith("postgres"):
+                dialect_mode = "postgresql"
+            elif dialect_name == "sqlite":
+                dialect_mode = "sqlite"
+    except Exception:
+        pass
+
+    try:
+        db.execute(text("SELECT 1"))
+        return dialect_mode, True
+    except Exception:
+        if dialect_mode == "postgresql":
+            return "unverified", False
+        return dialect_mode, False
+
+
+def _ensure_user_auth_columns(target_engine: Engine | None = None) -> None:
     """Safely add auth columns to an existing `users` table if created prior to auth setup."""
-    inspector = inspect(engine)
+    active_engine = target_engine or engine
+    inspector = inspect(active_engine)
     if "users" not in inspector.get_table_names():
         return
 
@@ -177,54 +223,40 @@ def _ensure_user_auth_columns() -> None:
     if not statements:
         return
 
-    with engine.begin() as conn:
+    with active_engine.begin() as conn:
         for stmt in statements:
             conn.execute(text(stmt))
         if "email" not in existing_columns:
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
 
+    if "sos_incidents" in inspector.get_table_names():
+        sos_columns = {col["name"] for col in inspector.get_columns("sos_incidents")}
+        if "contact_interval_sec_override" not in sos_columns:
+            with active_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE sos_incidents ADD COLUMN contact_interval_sec_override INTEGER"
+                    )
+                )
 
-def init_db() -> None:
-    """Initialize database tables and seed minimal demo records if empty."""
-    from app.models.demo import DemoProfile  # noqa: F401
-    from app.models.user import User  # noqa: F401
 
-    Base.metadata.create_all(bind=engine)
-    _ensure_user_auth_columns()
+def init_db(
+    target_engine: Engine | None = None,
+    session_factory: sessionmaker | None = None,
+) -> None:
+    """Initialize database tables and run idempotent deterministic demo seeding."""
+    import app.models  # noqa: F401
+    from app.seed import seed_demo_data
 
-    with SessionLocal() as db:
-        existing_count = db.query(DemoProfile).count()
-        if existing_count == 0:
-            demo_records = [
-                DemoProfile(
-                    name="Lakshmi Devi",
-                    role="elder",
-                    preferred_language="te",
-                    status_note="Morning check-in pending (Demo)",
-                ),
-                DemoProfile(
-                    name="Ramesh Kumar",
-                    role="elder",
-                    preferred_language="hi",
-                    status_note="All systems normal (Demo)",
-                ),
-                DemoProfile(
-                    name="Meenakshi Sundaram",
-                    role="elder",
-                    preferred_language="ta",
-                    status_note="Evening reminder scheduled (Demo)",
-                ),
-                DemoProfile(
-                    name="Ananya Reddy",
-                    role="family",
-                    preferred_language="en",
-                    status_note="Primary caregiver (Demo)",
-                ),
-            ]
-            db.add_all(demo_records)
-            db.commit()
-            logger.info(
-                "Seeded %d demo profiles into %s database.",
-                len(demo_records),
-                ACTIVE_DATABASE_MODE,
-            )
+    active_engine = target_engine or engine
+    active_session_factory = session_factory or (
+        sessionmaker(autocommit=False, autoflush=False, bind=active_engine, future=True)
+        if target_engine is not None
+        else SessionLocal
+    )
+
+    Base.metadata.create_all(bind=active_engine)
+    _ensure_user_auth_columns(active_engine)
+
+    with active_session_factory() as db:
+        seed_demo_data(db)

@@ -4,6 +4,8 @@ from functools import lru_cache
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEMO_JWT_SECRET_DEFAULT = "eldershield-demo-secret-change-in-production"
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables with safe demo defaults."""
@@ -21,9 +23,21 @@ class Settings(BaseSettings):
     # CORS configuration
     cors_origins: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173"
 
-    # Authentication configuration (demo default provided so app starts without .env)
-    jwt_secret_key: str = "eldershield-demo-secret-change-in-production"
+    # Authentication configuration (demo-only fallback so Demo Mode boots without .env)
+    jwt_secret_key: str = DEMO_JWT_SECRET_DEFAULT
     jwt_expire_minutes: int = 60
+
+    # Core workflow and scheduler timing configuration (safe demo defaults)
+    sos_cancel_window_sec: int = 5
+    sos_contact_interval_sec: int = 15
+    medicine_later_min: int = 15
+    medicine_no_response_sec: int = 20
+    checkin_retry_sec: int = 20
+    checkin_max_reminders: int = 2
+    ack_token_ttl_min: int = 60
+    scheduler_poll_sec: int = 2
+    scheduler_enabled: bool = True
+    voice_confidence_threshold: float = 0.6
 
     # Optional external integration keys (never mandatory for startup)
     openai_api_key: str = ""
@@ -57,3 +71,14 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """Return cached application settings instance."""
     return Settings()
+
+
+def validate_startup_security(settings: Settings) -> None:
+    """Reject startup outside Demo Mode if JWT_SECRET_KEY is empty or still uses the demo default."""
+    if settings.is_demo_mode:
+        return
+    secret = settings.jwt_secret_key.strip()
+    if not secret or secret == DEMO_JWT_SECRET_DEFAULT:
+        raise RuntimeError(
+            "JWT_SECRET_KEY must be explicitly configured to a non-default secret when APP_ENV != 'demo'."
+        )
