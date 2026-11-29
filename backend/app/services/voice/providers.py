@@ -70,7 +70,7 @@ class WhisperCppProvider(SpeechRecognitionProvider):
     provider_id = "whisper_cpp"
 
     def is_available(self) -> bool:
-        return shutil.which("whisper-cli") is not None or shutil.which("main") is not None
+        return shutil.which("whisper-cli") is not None or shutil.which("whisper-cpp") is not None
 
     def supported_languages(self) -> List[str]:
         return ["en", "hi", "te", "ta"]
