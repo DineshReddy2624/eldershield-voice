@@ -206,8 +206,27 @@ def process_voice_command(
                 confidence=effective_conf,
             )
         if intent in ("CONFIRM_NO", "CANCEL"):
+            was_taken_confirm = session.pending_action == "TAKEN"
+            med_log_id = session.pending_medicine_log_id
             session.state = "IDLE"
             session.pending_action = None
+            if was_taken_confirm and med_log_id is not None:
+                res = medicine_service.respond_to_medicine_log(
+                    db=db,
+                    log_id=med_log_id,
+                    action="LATER",
+                    user=user,
+                    settings=settings,
+                    device=device,
+                )
+                return _finish(
+                    session,
+                    intent="LATER",
+                    confidence=effective_conf,
+                    lang=lang,
+                    reply_text=render_reply(lang, "medicine_later_done", minutes=settings.medicine_later_min),
+                    action_result={"medicine_log_id": res.medicine_log_id, "status": res.status.value},
+                )
             return _finish(
                 session,
                 intent="CANCEL",
@@ -328,7 +347,7 @@ def process_voice_command(
             reply_text=render_reply(lang, "medicine_taken_confirm", name=chosen.name),
         )
 
-    if intent == "LATER":
+    if intent in ("LATER", "CONFIRM_NO"):
         pending = _pending_medicines(elder, db)
         target = next(
             (m for m in pending if m.active_log_id == session.pending_medicine_log_id),

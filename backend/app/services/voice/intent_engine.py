@@ -88,7 +88,7 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         name="CONFIRM_YES",
         requires_confirmation=False,
         phrases={
-            "en": ("yes", "yeah", "yep", "confirm", "correct", "ok", "okay", "please do", "do it"),
+            "en": ("yes", "yeah", "yep", "confirm", "correct", "ok", "okay", "please do", "do it", "avunu", "haan", "aama"),
             "te": ("అవును", "సరే", "చేయి", "నిర్ధారించు"),
             "hi": ("हाँ", "हां", "जी", "ठीक है", "करो"),
             "ta": ("ஆம்", "சரி", "செய்"),
@@ -98,10 +98,10 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         name="CONFIRM_NO",
         requires_confirmation=False,
         phrases={
-            "en": ("no", "nope", "don't", "do not", "stop"),
-            "te": ("కాదు", "వద్దు"),
-            "hi": ("नहीं", "मत करो"),
-            "ta": ("இல்லை", "வேண்டாம்"),
+            "en": ("no", "nope", "don't", "do not", "not yet", "haven't", "did not", "ledu", "kaadu", "nahi", "illai"),
+            "te": ("కాదు", "లేదు", "వద్దు", "వేసుకోలేదు"),
+            "hi": ("नहीं", "नही", "मत करो", "नहीं ली"),
+            "ta": ("இல்லை", "வேண்டாம்", "எடுக்கவில்லை"),
         },
     ),
     # Help / General assistance

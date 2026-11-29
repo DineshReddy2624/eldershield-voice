@@ -90,6 +90,13 @@ export default function ElderMainPage() {
       setRealSchedules(scheds);
       setCheckinStatus(chk.status);
 
+      // Allow re-prompting if a LATER log transitions back to PENDING after 10 minutes
+      for (const m of meds.items) {
+        if (m.active_log_id != null && m.today_status === "LATER") {
+          promptedLogIdsRef.current.delete(m.active_log_id);
+        }
+      }
+
       // Automatically notify & prompt when a scheduled medicine becomes due (PENDING with active_log_id)
       const dueMed = meds.items.find(
         (m) =>
@@ -429,30 +436,42 @@ export default function ElderMainPage() {
       )}
 
       {ctx.state === "medicine_prompt" && (
-        <MedicineCard
-          question={t.medicineQuestion}
-          label={ctx.scheduleLabel ?? ""}
-          takenText={t.taken}
-          laterText={t.later}
-          onTaken={async () => {
-            if (activeMedicineLogId != null) {
-              await respondElderMedicine(activeMedicineLogId, "TAKEN").catch(() => {});
-              setActiveMedicineLogId(null);
-            }
-            dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-            await speakLine(t.confirmed, null, language);
-            refreshElderScheduleData();
-          }}
-          onLater={async () => {
-            if (activeMedicineLogId != null) {
-              await respondElderMedicine(activeMedicineLogId, "LATER").catch(() => {});
-              setActiveMedicineLogId(null);
-            }
-            dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-            await speakLine(t.confirmed, null, language);
-            refreshElderScheduleData();
-          }}
-        />
+        <div className="flex flex-col gap-4">
+          <MedicineCard
+            question={t.medicineQuestion}
+            label={ctx.scheduleLabel ?? ""}
+            takenText={t.taken}
+            laterText={t.later}
+            onTaken={async () => {
+              if (activeMedicineLogId != null) {
+                await respondElderMedicine(activeMedicineLogId, "TAKEN").catch(() => {});
+                setActiveMedicineLogId(null);
+              }
+              dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+              await speakLine(t.confirmed, null, language);
+              refreshElderScheduleData();
+            }}
+            onLater={async () => {
+              if (activeMedicineLogId != null) {
+                await respondElderMedicine(activeMedicineLogId, "LATER").catch(() => {});
+                setActiveMedicineLogId(null);
+              }
+              dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+              await speakLine(t.confirmed, null, language);
+              refreshElderScheduleData();
+            }}
+          />
+          <VoiceAssistant
+            elderNumericId={Number(elderId.replace(/\D/g, "") || "1")}
+            onActionCompleted={(res) => {
+              if (res.intent === "TAKEN" || res.intent === "LATER" || res.intent === "SAFE") {
+                setActiveMedicineLogId(null);
+                dispatch({ type: "CONFIRM_ACTION", replyText: res.reply_text });
+              }
+              refreshElderScheduleData();
+            }}
+          />
+        </div>
       )}
 
       {ctx.state === "checkin_prompt" && (
@@ -475,7 +494,15 @@ export default function ElderMainPage() {
         <div className="flex flex-col gap-4">
           <VoiceAssistant
             elderNumericId={Number(elderId.replace(/\D/g, "") || "1")}
-            onActionCompleted={() => refreshElderScheduleData()}
+            onActionCompleted={(res) => {
+              if (res.intent === "TAKEN" || res.intent === "LATER" || res.intent === "SAFE") {
+                setActiveMedicineLogId(null);
+                dispatch({ type: "CONFIRM_ACTION", replyText: res.reply_text });
+              } else if (res.intent === "CANCEL") {
+                dispatch({ type: "CANCEL_SOS" });
+              }
+              refreshElderScheduleData();
+            }}
           />
 
           <SosButton label={t.sos} onPress={handleSosPress} />

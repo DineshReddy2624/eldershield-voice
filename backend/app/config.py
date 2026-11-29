@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     # Core workflow and scheduler timing configuration (safe demo defaults)
     sos_cancel_window_sec: int = 5
     sos_contact_interval_sec: int = 15
-    medicine_later_min: int = 15
+    medicine_later_min: int = 10
     medicine_no_response_sec: int = 20
     checkin_retry_sec: int = 20
     checkin_max_reminders: int = 2
