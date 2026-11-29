@@ -20,6 +20,7 @@ import {
   initialVoiceUiSession,
   type VoiceUiSession,
 } from "@/lib/voice/voiceSessionManager";
+import { getMessages } from "@/lib/i18n";
 import { useElderStore } from "@/lib/store";
 import { VoiceControls } from "./VoiceControls";
 import { VoiceStatus } from "./VoiceStatus";
@@ -33,6 +34,7 @@ export function VoiceAssistant({ elderNumericId, onActionCompleted }: VoiceAssis
   const router = useRouter();
   const language = useElderStore((s) => s.language);
   const setLanguage = useElderStore((s) => s.setLanguage);
+  const t = getMessages(language);
 
   const [session, setSession] = useState<VoiceUiSession>(initialVoiceUiSession);
   const [speechSupported, setSpeechSupported] = useState<boolean>(true);
@@ -189,12 +191,12 @@ export function VoiceAssistant({ elderNumericId, onActionCompleted }: VoiceAssis
           <Mic className="h-12 w-12" aria-hidden="true" />
         )}
         <span className="text-3xl font-extrabold">
-          {isListening ? "Tap to Stop" : "Tap & Speak"}
+          {isListening ? t.listening : t.speak}
         </span>
         <span className="text-base font-medium opacity-90">
           {speechSupported
-            ? "Ask about medicines, check-in, family, or help"
-            : "Browser speech unavailable — use buttons below"}
+            ? t.ready
+            : t.buttonOnlyNotice}
         </span>
       </button>
 

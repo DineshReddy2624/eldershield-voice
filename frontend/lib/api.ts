@@ -398,14 +398,61 @@ export function pairElderDevice(code: string) {
   );
 }
 
+export interface BackendMedicineItem {
+  id: number;
+  elder_id: number;
+  name: string;
+  dosage_label: string;
+  instructions?: string | null;
+  active: boolean;
+  today_status?: string | null;
+  active_log_id?: number | null;
+  scheduled_for?: string | null;
+}
+
+export interface BackendScheduleItem {
+  id: number;
+  elder_id: number;
+  kind: "MEDICINE" | "CHECKIN";
+  medicine_id?: number | null;
+  scheduled_time: string;
+  timezone: string;
+  enabled: boolean;
+}
+
 // --- Incidents, Medicines, Check-in, Demo ---
 export async function fetchElderIncidents(elderId: string): Promise<ElderIncidentsResponse> {
   const numericId = elderId.replace(/\D/g, "") || "1";
-  const [elder, incidents, schedules] = await Promise.all([
-    apiFetch<BackendElder>(`/api/elders/${numericId}`, undefined, "adult"),
-    apiFetch<Incident[]>(`/api/elders/${numericId}/incidents`, undefined, "adult"),
-    apiFetch<Schedule[]>(`/api/elders/${numericId}/schedules`, undefined, "adult").catch(() => []),
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  const [elder, incidents, rawSchedules, medResp] = await Promise.all([
+    apiFetch<BackendElder>(`/api/elders/${numericId}`, undefined, scope),
+    apiFetch<Incident[]>(`/api/elders/${numericId}/incidents`, undefined, scope),
+    apiFetch<BackendScheduleItem[]>(`/api/elders/${numericId}/schedules`, undefined, scope).catch(() => []),
+    apiFetch<{ items: BackendMedicineItem[] }>(`/api/medicines?elder_id=${numericId}`, undefined, scope).catch(() => ({ items: [] })),
   ]);
+
+  const medById = new Map(medResp.items.map((m) => [m.id, m]));
+  const schedules: Schedule[] = rawSchedules.map((s) => {
+    const med = s.medicine_id ? medById.get(s.medicine_id) : undefined;
+    const rawStatus = (med?.today_status ?? "PENDING").toLowerCase();
+    const mappedStatus: Schedule["status"] =
+      rawStatus === "taken"
+        ? "taken"
+        : rawStatus === "later" || rawStatus === "delayed"
+          ? "later"
+          : rawStatus === "safe"
+            ? "safe"
+            : "pending";
+    return {
+      id: String(s.id),
+      elder_id: String(s.elder_id),
+      type: s.kind === "MEDICINE" ? "medicine" : "checkin",
+      label: s.kind === "MEDICINE" ? (med?.name ?? "Medicine") : "Daily Safety Check-in",
+      time_of_day: s.scheduled_time,
+      status: mappedStatus,
+    };
+  });
+
   return {
     elder: {
       id: String(elder.id),
@@ -416,6 +463,51 @@ export async function fetchElderIncidents(elderId: string): Promise<ElderInciden
     incidents,
     schedules,
   };
+}
+
+export function getElderMedicines(elderId: string | number) {
+  const numericId = String(elderId).replace(/\D/g, "") || "1";
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  return apiFetch<{ elder_id: number; items: BackendMedicineItem[] }>(
+    `/api/medicines?elder_id=${numericId}`,
+    undefined,
+    scope
+  );
+}
+
+export function getElderSchedules(elderId: string | number) {
+  const numericId = String(elderId).replace(/\D/g, "") || "1";
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  return apiFetch<BackendScheduleItem[]>(`/api/elders/${numericId}/schedules`, undefined, scope);
+}
+
+export function respondElderMedicine(logId: number, action: "TAKEN" | "LATER") {
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  return apiFetch<{ medicine_log_id: number; status: string }>(
+    `/api/medicines/${logId}/respond`,
+    { method: "POST", body: JSON.stringify({ action }) },
+    scope
+  );
+}
+
+export function getElderCheckinStatus(elderId: string | number) {
+  const numericId = String(elderId).replace(/\D/g, "") || "1";
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  return apiFetch<{ elder_id: number; status: string }>(
+    `/api/checkin/status?elder_id=${numericId}`,
+    undefined,
+    scope
+  );
+}
+
+export function respondElderCheckin(elderId: string | number) {
+  const numericId = Number(String(elderId).replace(/\D/g, "") || "1");
+  const scope = useElderStore.getState().elderDeviceToken ? "elder" : "adult";
+  return apiFetch<{ checkin_id: number; status: string }>(
+    "/api/checkin/respond",
+    { method: "POST", body: JSON.stringify({ elder_id: numericId }) },
+    scope
+  );
 }
 
 export function triggerSos(elderId: string, fastDemo = false) {

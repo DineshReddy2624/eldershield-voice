@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import {
   Check,
   Languages,
@@ -19,7 +19,18 @@ import { SosButton } from "@/components/elder/SosButton";
 import { StateBanner } from "@/components/elder/StateBanner";
 import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { BigButton } from "@/components/ui/BigButton";
-import { cancelSos, getElderDeviceMe, triggerSos } from "@/lib/api";
+import {
+  cancelSos,
+  getElderCheckinStatus,
+  getElderDeviceMe,
+  getElderMedicines,
+  getElderSchedules,
+  respondElderCheckin,
+  respondElderMedicine,
+  triggerSos,
+  type BackendMedicineItem,
+  type BackendScheduleItem,
+} from "@/lib/api";
 import {
   requestWakeLock,
   speakLine,
@@ -45,16 +56,42 @@ export default function ElderMainPage() {
   const unlockAudio = useElderStore((s) => s.unlockAudio);
   const setMicPermission = useElderStore((s) => s.setMicPermission);
 
+  const [realMedicines, setRealMedicines] = useState<BackendMedicineItem[]>([]);
+  const [realSchedules, setRealSchedules] = useState<BackendScheduleItem[]>([]);
+  const [checkinStatus, setCheckinStatus] = useState<string>("PENDING");
+
   useEffect(() => {
     if (!elderDeviceToken) return;
     getElderDeviceMe()
       .then((res) => {
-        setElder(String(res.elder.id), res.elder.display_name, res.elder.language);
+        setElder(String(res.elder.id), res.elder.display_name);
       })
       .catch(() => {
         clearElderDeviceSession();
       });
   }, [elderDeviceToken, setElder, clearElderDeviceSession]);
+
+  const refreshElderScheduleData = async () => {
+    try {
+      const [meds, scheds, chk] = await Promise.all([
+        getElderMedicines(elderId).catch(() => ({ items: [] })),
+        getElderSchedules(elderId).catch(() => []),
+        getElderCheckinStatus(elderId).catch(() => ({ status: "PENDING" })),
+      ]);
+      setRealMedicines(meds.items);
+      setRealSchedules(scheds);
+      setCheckinStatus(chk.status);
+    } catch {
+      // Ignore offline/transient errors
+    }
+  };
+
+  useEffect(() => {
+    refreshElderScheduleData();
+    const timer = setInterval(refreshElderScheduleData, 8000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [elderId, elderDeviceToken]);
 
   const [ctx, dispatch] = useReducer(elderReducer, {
     ...initialElderContext,
@@ -393,22 +430,76 @@ export default function ElderMainPage() {
         ctx.state === "retry" ||
         ctx.state === "confirmed") && (
         <div className="flex flex-col gap-4">
-          <VoiceAssistant elderNumericId={Number(elderId.replace(/\D/g, "") || "1")} />
+          <VoiceAssistant
+            elderNumericId={Number(elderId.replace(/\D/g, "") || "1")}
+            onActionCompleted={() => refreshElderScheduleData()}
+          />
 
           <SosButton label={t.sos} onPress={handleSosPress} />
+
+          {/* Real Scheduled Medicines & Daily Check-in */}
+          {(realMedicines.length > 0 || realSchedules.length > 0) && (
+            <section className="flex flex-col gap-2 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+              <h2 className="text-lg font-extrabold">{t.medicineQuestion}</h2>
+              {realSchedules.map((s) => {
+                const med = s.medicine_id
+                  ? realMedicines.find((m) => m.id === s.medicine_id)
+                  : undefined;
+                return (
+                  <div
+                    key={s.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] px-3 py-2"
+                  >
+                    <div>
+                      <p className="font-bold">
+                        {s.kind === "MEDICINE" ? (med?.name ?? "Medicine") : "Daily Safety Check-in"}
+                      </p>
+                      <p className="text-sm text-[var(--color-text-muted)]">
+                        {s.scheduled_time} · {s.kind === "MEDICINE" ? (med?.today_status ?? "PENDING") : checkinStatus}
+                      </p>
+                    </div>
+                    {s.kind === "MEDICINE" && med?.active_log_id && med.today_status === "PENDING" && (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await respondElderMedicine(med.active_log_id!, "TAKEN");
+                            await speakLine(t.confirmed, null, language);
+                            refreshElderScheduleData();
+                          }}
+                          className="rounded-xl bg-[var(--color-safe)] px-3 py-1.5 text-sm font-bold text-white"
+                        >
+                          {t.taken}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await respondElderMedicine(med.active_log_id!, "LATER");
+                            await speakLine(t.confirmed, null, language);
+                            refreshElderScheduleData();
+                          }}
+                          className="rounded-xl border border-[var(--color-border)] px-3 py-1.5 text-sm font-bold"
+                        >
+                          {t.later}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </section>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <BigButton
               icon={<ShieldCheck className="h-7 w-7" />}
               label={t.safe}
               variant="safe"
-              onClick={() => {
-                dispatch({
-                  type: "SHOW_CHECKIN",
-                  scheduleId: "sched-2",
-                  label: t.checkinQuestion,
-                });
-                speakLine(t.checkinQuestion, null, language);
+              onClick={async () => {
+                await respondElderCheckin(elderId).catch(() => {});
+                dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+                await speakLine(t.confirmed, null, language);
+                refreshElderScheduleData();
               }}
             />
             <BigButton
@@ -416,10 +507,11 @@ export default function ElderMainPage() {
               label={t.testMedicine}
               variant="neutral"
               onClick={() => {
+                const firstMed = realMedicines[0];
                 dispatch({
                   type: "SHOW_MEDICINE",
-                  scheduleId: "sched-1",
-                  label: "Morning Tablet",
+                  scheduleId: String(firstMed?.id ?? "sched-1"),
+                  label: firstMed?.name ?? "Morning Tablet",
                 });
                 speakLine(t.medicineQuestion, null, language);
               }}
