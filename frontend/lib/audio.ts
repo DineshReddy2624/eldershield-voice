@@ -25,6 +25,36 @@ export function unlockAudioContext(): void {
   }
 }
 
+export function playReminderChime(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = sharedAudioCtx ?? new AudioCtx();
+    sharedAudioCtx = ctx;
+    if (ctx.state === "suspended") {
+      ctx.resume().catch(() => {});
+    }
+    const now = ctx.currentTime;
+    [523.25, 659.25].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.22);
+      gain.gain.setValueAtTime(0.25, now + idx * 0.22);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.22 + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.22);
+      osc.stop(now + idx * 0.22 + 0.36);
+    });
+  } catch {
+    // Ignore audio context errors if blocked before user gesture
+  }
+}
+
 export function stopSpeaking(): void {
   if (currentAudio) {
     currentAudio.pause();

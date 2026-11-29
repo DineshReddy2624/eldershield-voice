@@ -32,6 +32,7 @@ import {
   type BackendScheduleItem,
 } from "@/lib/api";
 import {
+  playReminderChime,
   requestWakeLock,
   speakLine,
   startVoiceRecording,
@@ -39,6 +40,7 @@ import {
   unlockAudioContext,
   type RecorderHandle,
 } from "@/lib/audio";
+import { speakText } from "@/lib/voice/speechSynthesis";
 import { elderReducer, initialElderContext } from "@/lib/elderMachine";
 import { getMessages } from "@/lib/i18n";
 import { useElderStore } from "@/lib/store";
@@ -104,7 +106,11 @@ export default function ElderMainPage() {
           m.today_status === "PENDING" &&
           !promptedLogIdsRef.current.has(m.active_log_id)
       );
-      if (dueMed && dueMed.active_log_id != null && ctx.state === "idle") {
+      if (
+        dueMed &&
+        dueMed.active_log_id != null &&
+        (ctx.state === "idle" || ctx.state === "confirmed")
+      ) {
         promptedLogIdsRef.current.add(dueMed.active_log_id);
         setActiveMedicineLogId(dueMed.active_log_id);
         dispatch({
@@ -114,6 +120,7 @@ export default function ElderMainPage() {
             ? `${dueMed.name} (${dueMed.dosage_label})`
             : dueMed.name,
         });
+        playReminderChime();
         if (typeof navigator !== "undefined" && "vibrate" in navigator) {
           navigator.vibrate([300, 150, 300]);
         }
@@ -125,7 +132,7 @@ export default function ElderMainPage() {
             body: `${dueMed.name} — ${t.medicineQuestion}`,
           });
         }
-        speakLine(`${t.medicineQuestion} ${dueMed.name}`, null, language);
+        speakText(`${t.medicineQuestion} ${dueMed.name}`, language);
       }
     } catch {
       // Ignore offline/transient errors
@@ -231,7 +238,13 @@ export default function ElderMainPage() {
   async function handleStartTap() {
     unlockAudioContext();
     unlockAudio();
-    await speakLine(t.ready, null, language);
+    if (
+      typeof Notification !== "undefined" &&
+      Notification.permission === "default"
+    ) {
+      Notification.requestPermission().catch(() => {});
+    }
+    await speakText(t.ready, language);
   }
 
   async function handleRequestMic() {
