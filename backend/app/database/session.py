@@ -206,38 +206,96 @@ def verify_database_mode(db: Session) -> Tuple[str, bool]:
         return dialect_mode, False
 
 
-def _ensure_user_auth_columns(target_engine: Engine | None = None) -> None:
-    """Safely add auth columns to an existing `users` table if created prior to auth setup."""
-    active_engine = target_engine or engine
-    inspector = inspect(active_engine)
-    if "users" not in inspector.get_table_names():
+def _add_missing_columns(
+    active_engine: Engine,
+    inspector,
+    table_name: str,
+    column_defs: Dict[str, str],
+) -> None:
+    """Add any missing columns to an existing table (SQLite & PostgreSQL compatible)."""
+    if table_name not in inspector.get_table_names():
         return
-
-    existing_columns = {col["name"] for col in inspector.get_columns("users")}
-    statements = []
-    if "email" not in existing_columns:
-        statements.append("ALTER TABLE users ADD COLUMN email VARCHAR(255)")
-    if "hashed_password" not in existing_columns:
-        statements.append("ALTER TABLE users ADD COLUMN hashed_password VARCHAR(255)")
-
+    existing = {col["name"] for col in inspector.get_columns(table_name)}
+    statements = [
+        f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"
+        for col_name, col_type in column_defs.items()
+        if col_name not in existing
+    ]
     if not statements:
         return
-
     with active_engine.begin() as conn:
         for stmt in statements:
             conn.execute(text(stmt))
-        if "email" not in existing_columns:
+
+
+def _ensure_user_auth_columns(target_engine: Engine | None = None) -> None:
+    """Safely add new columns to existing tables when upgrading pre-existing databases."""
+    active_engine = target_engine or engine
+    inspector = inspect(active_engine)
+
+    had_users = "users" in inspector.get_table_names()
+    had_email = (
+        had_users
+        and "email" in {col["name"] for col in inspector.get_columns("users")}
+    )
+
+    _add_missing_columns(
+        active_engine,
+        inspector,
+        "users",
+        {
+            "email": "VARCHAR(255)",
+            "hashed_password": "VARCHAR(255)",
+            "relationship_to_elder": "VARCHAR(64)",
+            "address": "VARCHAR(255)",
+            "emergency_contact_name": "VARCHAR(120)",
+            "emergency_contact_phone": "VARCHAR(32)",
+            "profile_completed": "BOOLEAN NOT NULL DEFAULT FALSE",
+            "is_email_verified": "BOOLEAN NOT NULL DEFAULT TRUE",
+            "updated_at": "TIMESTAMP",
+        },
+    )
+    if had_users and not had_email:
+        with active_engine.begin() as conn:
             conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users (email)"))
 
-    if "sos_incidents" in inspector.get_table_names():
-        sos_columns = {col["name"] for col in inspector.get_columns("sos_incidents")}
-        if "contact_interval_sec_override" not in sos_columns:
-            with active_engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "ALTER TABLE sos_incidents ADD COLUMN contact_interval_sec_override INTEGER"
-                    )
-                )
+    _add_missing_columns(
+        active_engine,
+        inspector,
+        "elder_profiles",
+        {
+            "age": "INTEGER",
+            "date_of_birth": "VARCHAR(32)",
+            "gender": "VARCHAR(32)",
+            "phone_number": "VARCHAR(32)",
+            "relationship_to_adult": "VARCHAR(64)",
+            "address": "VARCHAR(255)",
+            "medical_notes": "TEXT",
+            "emergency_contact_name": "VARCHAR(120)",
+            "emergency_contact_phone": "VARCHAR(32)",
+            "sharing_enabled": "BOOLEAN NOT NULL DEFAULT TRUE",
+            "updated_at": "TIMESTAMP",
+        },
+    )
+
+    _add_missing_columns(
+        active_engine,
+        inspector,
+        "pairing_sessions",
+        {
+            "claim_token_hash": "VARCHAR(128)",
+            "session_claimed_at": "TIMESTAMP",
+        },
+    )
+
+    _add_missing_columns(
+        active_engine,
+        inspector,
+        "sos_incidents",
+        {
+            "contact_interval_sec_override": "INTEGER",
+        },
+    )
 
 
 def init_db(
