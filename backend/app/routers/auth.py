@@ -1,6 +1,6 @@
 """User registration, login, and profile endpoints."""
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -14,7 +14,7 @@ from app.services.auth_service import (
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
-bearer_scheme = HTTPBearer(auto_error=True)
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 @router.post(
@@ -41,15 +41,31 @@ def login(
     return authenticate_user(payload=payload, db=db, settings=settings)
 
 
-@router.get("/me", response_model=UserResponse)
+@router.get(
+    "/me",
+    response_model=UserResponse,
+    responses={401: {"description": "Missing or invalid Bearer token"}},
+)
 def read_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> UserResponse:
     """Return the authenticated user's profile."""
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=(
+                "Not authenticated. Provide a Bearer token in the Authorization header "
+                "(in Swagger UI, click Authorize and paste access_token)."
+            ),
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    raw_token = credentials.credentials.strip()
+    if raw_token.lower().startswith("bearer "):
+        raw_token = raw_token[7:].strip()
     user = get_user_from_token(
-        token=credentials.credentials,
+        token=raw_token,
         db=db,
         settings=settings,
     )

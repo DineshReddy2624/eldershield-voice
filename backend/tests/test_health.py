@@ -7,48 +7,54 @@ from app.config import Settings
 from app.database.session import (
     build_postgres_connect_args,
     create_database_engine,
-    init_db,
     normalize_postgres_url,
 )
-from app.main import app
 
 
-def test_root_welcome() -> None:
+def test_root_welcome(client: TestClient) -> None:
     """GET / returns application welcome response."""
-    with TestClient(app) as client:
-        response = client.get("/")
+    response = client.get("/")
     assert response.status_code == 200
     data = response.json()
     assert data["application"] == "ElderShield Voice"
     assert data["docs_url"] == "/docs"
 
 
-def test_health_endpoint() -> None:
+def test_health_endpoint(client: TestClient) -> None:
     """GET /api/health returns healthy status and active database state."""
-    with TestClient(app) as client:
-        response = client.get("/api/health")
+    response = client.get("/api/health")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
     assert data["application"] == "ElderShield Voice"
-    assert data["database"] in ("sqlite", "postgresql")
+    assert data["database"] == "sqlite"
     assert data["database_connected"] is True
 
 
-def test_config_status_endpoint_and_sqlite_init() -> None:
-    """GET /api/config/status confirms demo mode, SQLite initialization, and no secrets."""
-    init_db()
-    with TestClient(app) as client:
-        response = client.get("/api/config/status")
+def test_config_status_endpoint_and_sqlite_init(client: TestClient) -> None:
+    """GET /api/config/status confirms demo mode, SQLite initialization, timing, and no secrets."""
+    response = client.get("/api/config/status")
     assert response.status_code == 200
     data = response.json()
     assert data["application"] == "ElderShield Voice"
     assert data["app_mode"] == "demo"
     assert data["demo_mode"] is True
-    assert data["active_database_mode"] in ("sqlite", "postgresql")
+    assert data["active_database_mode"] == "sqlite"
     assert data["database_initialized"] is True
     assert data["demo_profiles_count"] >= 1
     assert "integrations" in data
+    assert data["timing"] == {
+        "sos_cancel_window_sec": 5,
+        "sos_contact_interval_sec": 15,
+        "medicine_later_min": 15,
+        "medicine_no_response_sec": 20,
+        "checkin_retry_sec": 20,
+        "checkin_max_reminders": 2,
+        "ack_token_ttl_min": 60,
+        "scheduler_poll_sec": 2,
+        "scheduler_enabled": True,
+        "voice_confidence_threshold": 0.6,
+    }
 
 
 def test_sqlite_explicit_mode(tmp_path) -> None:

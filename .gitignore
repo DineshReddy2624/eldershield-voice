@@ -17,7 +17,10 @@ __pycache__/
 venv/
 .pytest_cache/
 backend/data/
+data/*.db
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 

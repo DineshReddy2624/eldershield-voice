@@ -118,10 +118,10 @@ python -m venv .venv
 # On Windows PowerShell: .venv\Scripts\Activate.ps1
 # On macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
-- Runs on `http://localhost:8000`.
+- Runs on `http://localhost:8000` (run with a single worker `--workers 1` because the background scheduler and SSE event bus are in-process).
 - Run backend tests:
 
 ```bash
@@ -202,7 +202,7 @@ Deploy `frontend/` as a Vite project on Vercel and set `VITE_API_URL` to your de
 
 ## 17. Future Render Deployment
 
-Deploy `backend/` as a Python Web Service on Render (`pip install -r requirements.txt` and `uvicorn app.main:app --host 0.0.0.0 --port $PORT`). See [docs/deployment.md](docs/deployment.md).
+Deploy `backend/` as a Python Web Service on Render (`pip install -r requirements.txt` and `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1`; single worker required because the background scheduler and SSE bus run in-process). See [docs/deployment.md](docs/deployment.md).
 
 ## 18. Supabase Optional Setup
 

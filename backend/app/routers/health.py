@@ -1,11 +1,10 @@
 """Root, health check, and configuration status endpoints."""
 
 from fastapi import APIRouter, Depends, Response, status
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
-from app.database.session import ACTIVE_DATABASE_MODE, get_db
+from app.database.session import get_db, verify_database_mode
 from app.schemas.system import ConfigStatusResponse, HealthResponse, WelcomeResponse
 from app.services.system_service import get_config_status
 
@@ -30,22 +29,21 @@ def health_check(
     db: Session = Depends(get_db),
 ) -> HealthResponse:
     """Verify active database connectivity and return service health status."""
-    try:
-        db.execute(text("SELECT 1"))
+    actual_mode, connected = verify_database_mode(db)
+    if connected:
         return HealthResponse(
             status="healthy",
             application=settings.app_name,
-            database=ACTIVE_DATABASE_MODE,
+            database=actual_mode,
             database_connected=True,
         )
-    except Exception:
-        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        return HealthResponse(
-            status="unhealthy",
-            application=settings.app_name,
-            database=ACTIVE_DATABASE_MODE,
-            database_connected=False,
-        )
+    response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return HealthResponse(
+        status="unhealthy",
+        application=settings.app_name,
+        database=actual_mode,
+        database_connected=False,
+    )
 
 
 @router.get("/api/config/status", response_model=ConfigStatusResponse, tags=["Configuration"])

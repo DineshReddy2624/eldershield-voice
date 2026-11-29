@@ -1,9 +1,10 @@
 """Pydantic schemas for user registration, login, and profile responses."""
 
-from datetime import datetime
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.core.time import UTCDatetime
 
 
 class UserRegisterRequest(BaseModel):
@@ -57,7 +58,7 @@ class UserResponse(BaseModel):
     preferred_language: str
     phone_number: Optional[str] = None
     is_active: bool
-    created_at: datetime
+    created_at: UTCDatetime
 
 
 class AuthResponse(BaseModel):
