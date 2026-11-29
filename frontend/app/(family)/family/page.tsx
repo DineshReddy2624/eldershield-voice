@@ -138,40 +138,60 @@ export default function FamilyDashboardPage() {
   async function handleAddElder(e: React.FormEvent) {
     e.preventDefault();
     if (!newElderName.trim()) return;
-    const created = await createElder({
-      display_name: newElderName.trim(),
-      language,
-      age: newElderAge ? Number(newElderAge) : undefined,
-    });
-    setNewElderName("");
-    setNewElderAge("");
-    setShowAddElder(false);
-    setElder(String(created.id), created.display_name, created.language);
-    await loadAdultResources();
-    setToast(`Created elder profile: ${created.display_name}`);
+    try {
+      const created = await createElder({
+        display_name: newElderName.trim(),
+        language,
+        age: newElderAge ? Number(newElderAge) : undefined,
+      });
+      setNewElderName("");
+      setNewElderAge("");
+      setShowAddElder(false);
+      setElder(String(created.id), created.display_name, created.language);
+      await loadAdultResources();
+      setToast(`Created elder profile: ${created.display_name}`);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not create elder profile.");
+    }
   }
 
   async function handleGenerateQr() {
-    const res = await createPairingSession(numericElderId);
-    setQrPairing(res);
+    try {
+      const res = await createPairingSession(numericElderId);
+      setQrPairing(res);
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Please sign in again to generate a pairing code.");
+    }
   }
 
   async function handleApprovePairing(pairingId: number) {
-    await approvePairing(pairingId);
-    setToast("Elder device approved and connected.");
-    await loadAdultResources();
+    try {
+      await approvePairing(pairingId);
+      setToast("Elder device approved and connected.");
+      await loadAdultResources();
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not approve pairing.");
+    }
   }
 
   async function handleRejectPairing(pairingId: number) {
-    await rejectPairing(pairingId);
-    setToast("Pairing request rejected.");
-    await loadAdultResources();
+    try {
+      await rejectPairing(pairingId);
+      setToast("Pairing request rejected.");
+      await loadAdultResources();
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not reject pairing.");
+    }
   }
 
   async function handleRevokeDevice(deviceId: number) {
-    await revokeElderDevice(numericElderId, deviceId);
-    setToast("Elder device revoked.");
-    await loadAdultResources();
+    try {
+      await revokeElderDevice(numericElderId, deviceId);
+      setToast("Elder device revoked.");
+      await loadAdultResources();
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : "Could not revoke device.");
+    }
   }
 
   async function handleLogout() {

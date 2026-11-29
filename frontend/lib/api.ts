@@ -42,6 +42,13 @@ export async function apiFetch<T>(
   });
 
   if (!res.ok) {
+    if (res.status === 401) {
+      if (scope === "adult") {
+        useElderStore.getState().clearAdultSession();
+      } else if (scope === "elder") {
+        useElderStore.getState().clearElderDeviceSession();
+      }
+    }
     const errBody = await res.json().catch(() => ({}));
     const msg = (errBody as { detail?: string }).detail || `API error ${res.status}: ${path}`;
     throw new Error(msg);
