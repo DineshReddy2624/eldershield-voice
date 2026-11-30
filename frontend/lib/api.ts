@@ -13,7 +13,13 @@ export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 
 export const API_BASE = USE_MOCKS
   ? ""
-  : (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+  : process.env.NEXT_PUBLIC_API_URL
+    ? process.env.NEXT_PUBLIC_API_URL.replace(/\/$/, "")
+    : typeof window !== "undefined" &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1"
+      ? ""
+      : "http://localhost:8000";
 
 function authHeaders(scope: "adult" | "elder" | "none" = "adult"): Record<string, string> {
   const state = useElderStore.getState();
