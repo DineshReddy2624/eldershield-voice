@@ -20,8 +20,8 @@ class ControllableClock:
     """Deterministic UTC clock fixture for time-driven workflow tests without sleeping."""
 
     def __init__(self, initial: Optional[datetime] = None) -> None:
-        self.current: datetime = initial or datetime(
-            2026, 11, 29, 3, 0, 0, tzinfo=timezone.utc
+        self.current: datetime = initial or datetime.now(timezone.utc).replace(
+            hour=3, minute=0, second=0, microsecond=0
         )
 
     def now(self) -> datetime:
