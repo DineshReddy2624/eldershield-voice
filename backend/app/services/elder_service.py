@@ -439,10 +439,13 @@ def pair_elder_device(
     if updated_rows == 0:
         raise AppError(409, "PAIRING_CODE_USED", "Pairing code has already been used.")
 
+    raw_refresh = secrets.token_urlsafe(32)
     device = ElderDevice(
         elder_id=elder.id,
         device_identifier=f"legacy-{secrets.token_hex(8)}",
         device_name="Elder Phone",
+        session_token_hash=hash_token(secrets.token_urlsafe(24)),
+        refresh_token_hash=hash_token(raw_refresh),
         paired_at=paired_at,
         last_seen_at=paired_at,
         is_active=True,
