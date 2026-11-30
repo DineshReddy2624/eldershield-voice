@@ -54,6 +54,7 @@ export default function ElderMainPage() {
   const elderName = useElderStore((s) => s.elderName);
   const language = useElderStore((s) => s.language);
   const paired = useElderStore((s) => s.paired);
+  const deviceToken = useElderStore((s) => s.deviceToken);
   const audioUnlocked = useElderStore((s) => s.audioUnlocked);
   const micPermission = useElderStore((s) => s.micPermission);
   const demoMode = useElderStore((s) => s.demoMode);
@@ -151,8 +152,10 @@ export default function ElderMainPage() {
           });
           speakLine(`${t.helpSent}. ${t.alerted}: ${firstAlert}`, null, language);
         })
-        .catch(() => {
-          dispatch({ type: "SOS_FAILED", message: t.sosFailed });
+        .catch((err) => {
+          const reason = (err as Error)?.message;
+          const msg = reason ? `${t.sosFailed} (${reason})` : t.sosFailed;
+          dispatch({ type: "SOS_FAILED", message: msg });
           speakLine(t.sosFailed, null, language);
         });
     }
@@ -329,7 +332,8 @@ export default function ElderMainPage() {
   }
 
   // Screen 0: Unique pairing code gate (no login required for elder)
-  if (!paired) {
+  // Also re-prompts if an older paired session lacks a deviceToken for non-demo elders
+  if (!paired || (!deviceToken && elderId !== "1")) {
     return (
       <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
         <h1 className="text-[var(--font-elder-title)] font-extrabold">
