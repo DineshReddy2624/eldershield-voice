@@ -98,10 +98,9 @@ export function VoiceAssistant({
     }
     checkLanguageVoiceAvailability(language).then((avail) => {
       if (cancelled) return;
+      // Backend /api/voice/synthesize serves regional TTS audio even if browser lacks native OS voices
       if (!avail.available && avail.voicesLoaded && language !== "en") {
-        setVoiceWarning(
-          `No native ${avail.locale} voice pack is installed on this browser. Silent English fallback is disabled.`
-        );
+        setVoiceWarning(null);
       } else {
         setVoiceWarning(null);
       }

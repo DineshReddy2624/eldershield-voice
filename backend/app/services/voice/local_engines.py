@@ -297,33 +297,59 @@ def synthesize_local(text: str, language: str) -> Dict[str, Any]:
         raise AppError(422, "TEXT_TOO_LONG", "Text exceeds 1000 characters.")
 
     lang_code = language.strip().lower().split("-")[0]
-    tokenizer, model = _get_tts_model(lang_code)
+    if lang_code not in {"te", "hi", "ta", "en"}:
+        raise AppError(422, "UNSUPPORTED_LANGUAGE", f"Unsupported TTS language '{language}'.")
+    try:
+        tokenizer, model = _get_tts_model(lang_code)
 
-    import numpy as np
-    import scipy.io.wavfile
-    import torch
+        import numpy as np
+        import scipy.io.wavfile
+        import torch
 
-    start = time.perf_counter()
-    inputs = tokenizer(cleaned_text, return_tensors="pt")
-    with torch.no_grad():
-        waveform = model(**inputs).waveform.squeeze().cpu().numpy()
+        start = time.perf_counter()
+        inputs = tokenizer(cleaned_text, return_tensors="pt")
+        with torch.no_grad():
+            waveform = model(**inputs).waveform.squeeze().cpu().numpy()
 
-    peak = float(np.max(np.abs(waveform))) if waveform.size > 0 else 0.0
-    if peak > 0:
-        waveform = waveform / max(peak, 1e-6) * 0.92
-    pcm16 = (waveform * 32767.0).astype(np.int16)
+        peak = float(np.max(np.abs(waveform))) if waveform.size > 0 else 0.0
+        if peak > 0:
+            waveform = waveform / max(peak, 1e-6) * 0.92
+        pcm16 = (waveform * 32767.0).astype(np.int16)
 
-    buf = io.BytesIO()
-    scipy.io.wavfile.write(buf, rate=int(model.config.sampling_rate), data=pcm16)
-    elapsed_ms = int((time.perf_counter() - start) * 1000)
+        buf = io.BytesIO()
+        scipy.io.wavfile.write(buf, rate=int(model.config.sampling_rate), data=pcm16)
+        elapsed_ms = int((time.perf_counter() - start) * 1000)
 
-    return {
-        "audio_bytes": buf.getvalue(),
-        "sampling_rate": int(model.config.sampling_rate),
-        "language": lang_code,
-        "processing_time_ms": elapsed_ms,
-        "provider": f"mms_tts_{lang_code}",
-    }
+        return {
+            "audio_bytes": buf.getvalue(),
+            "media_type": "audio/wav",
+            "sampling_rate": int(model.config.sampling_rate),
+            "language": lang_code,
+            "processing_time_ms": elapsed_ms,
+            "provider": f"mms_tts_{lang_code}",
+        }
+    except (ImportError, AppError):
+        try:
+            from gtts import gTTS
+        except ImportError as exc:
+            raise AppError(
+                503,
+                "LOCAL_TTS_UNAVAILABLE",
+                "Neither local MMS-TTS nor gTTS is available on this server.",
+            ) from exc
+
+        start = time.perf_counter()
+        buf = io.BytesIO()
+        gTTS(text=cleaned_text, lang=lang_code).write_to_fp(buf)
+        elapsed_ms = int((time.perf_counter() - start) * 1000)
+        return {
+            "audio_bytes": buf.getvalue(),
+            "media_type": "audio/mpeg",
+            "sampling_rate": 24000,
+            "language": lang_code,
+            "processing_time_ms": elapsed_ms,
+            "provider": f"gtts_{lang_code}",
+        }
 
 
 def get_voice_memory_status() -> Dict[str, Any]:

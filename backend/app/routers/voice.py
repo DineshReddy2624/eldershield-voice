@@ -355,7 +355,7 @@ def voice_synthesize(
     result = synthesize_local(text=payload.text, language=payload.language)
     return Response(
         content=result["audio_bytes"],
-        media_type="audio/wav",
+        media_type=result.get("media_type", "audio/wav"),
         headers={
             "X-Voice-Provider": result["provider"],
             "X-Voice-Language": result["language"],
