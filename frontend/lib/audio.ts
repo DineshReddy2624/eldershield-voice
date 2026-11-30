@@ -118,6 +118,15 @@ export interface RecordedClip {
   mimeType: string;
 }
 
+export function hasSpeechRecognition(): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as unknown as {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
+}
+
 /**
  * Captures a single spoken transcript using Web Speech API (Chrome Android/Desktop)
  * in the elder's chosen language (te-IN, hi-IN, ta-IN, en-IN).
@@ -156,6 +165,7 @@ export function captureSpeechTranscript(
 
   return new Promise((resolve) => {
     let settled = false;
+    let latestTranscript = "";
     const finish = (text: string) => {
       if (settled) return;
       settled = true;
@@ -165,28 +175,29 @@ export function captureSpeechTranscript(
     try {
       const rec = new Rec();
       rec.lang = LANG_TO_BCP47[lang] ?? "en-IN";
-      rec.interimResults = false;
+      rec.interimResults = true;
       rec.maxAlternatives = 1;
 
       const timer = setTimeout(() => {
         try {
           rec.stop();
         } catch {}
-        finish("");
+        finish(latestTranscript);
       }, timeoutMs);
 
       rec.onresult = (event) => {
-        clearTimeout(timer);
-        const text = event.results?.[0]?.[0]?.transcript ?? "";
-        finish(text);
+        const idx = event.results.length - 1;
+        if (idx >= 0) {
+          latestTranscript = event.results[idx]?.[0]?.transcript ?? latestTranscript;
+        }
       };
       rec.onerror = () => {
         clearTimeout(timer);
-        finish("");
+        finish(latestTranscript);
       };
       rec.onend = () => {
         clearTimeout(timer);
-        finish("");
+        finish(latestTranscript);
       };
       rec.start();
     } catch {

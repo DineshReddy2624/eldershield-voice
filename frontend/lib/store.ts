@@ -45,6 +45,7 @@ interface ElderStore {
   elderName: string;
   language: LanguageCode;
   paired: boolean;
+  deviceToken: string | null;
   audioUnlocked: boolean;
   micPermission: "unknown" | "granted" | "denied";
   demoMode: boolean;
@@ -52,7 +53,8 @@ interface ElderStore {
     elderId: string,
     elderName: string,
     language?: LanguageCode,
-    paired?: boolean
+    paired?: boolean,
+    deviceToken?: string | null
   ) => void;
   unpair: () => void;
   setLanguage: (lang: LanguageCode) => void;
@@ -68,17 +70,19 @@ export const useElderStore = create<ElderStore>()(
       elderName: "Lakshmi Devi",
       language: "te",
       paired: false,
+      deviceToken: null,
       audioUnlocked: false,
       micPermission: "unknown",
       demoMode: false,
-      setElder: (elderId, elderName, language, paired = true) =>
+      setElder: (elderId, elderName, language, paired = true, deviceToken) =>
         set((state) => ({
           elderId,
           elderName,
           language: language ?? state.language,
           paired,
+          deviceToken: deviceToken !== undefined ? deviceToken : state.deviceToken,
         })),
-      unpair: () => set({ paired: false }),
+      unpair: () => set({ paired: false, deviceToken: null }),
       setLanguage: (language) => set({ language }),
       unlockAudio: () => set({ audioUnlocked: true }),
       setMicPermission: (micPermission) => set({ micPermission }),
@@ -91,6 +95,7 @@ export const useElderStore = create<ElderStore>()(
         elderName: state.elderName,
         language: state.language,
         paired: state.paired,
+        deviceToken: state.deviceToken,
         micPermission: state.micPermission,
         demoMode: state.demoMode,
       }),

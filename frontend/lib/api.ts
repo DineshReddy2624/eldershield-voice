@@ -10,7 +10,7 @@ import type {
   VoiceInterpretResponse,
 } from "./api-types";
 import { getMessages } from "./i18n";
-import { useAuthStore, type AuthUser } from "./store";
+import { useAuthStore, useElderStore, type AuthUser } from "./store";
 
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 
@@ -77,7 +77,8 @@ function mapBackendIncident(raw: Record<string, unknown>): Incident {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = useAuthStore.getState().accessToken;
+  const token =
+    useAuthStore.getState().accessToken ?? useElderStore.getState().deviceToken;
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: "include",
@@ -203,6 +204,7 @@ export interface PairResponse {
   paired: boolean;
   elder: Elder;
   contacts?: Contact[];
+  access_token?: string | null;
 }
 
 function mapElder(raw: Record<string, unknown>): Elder {
@@ -333,6 +335,7 @@ export async function pairElderDevice(code: string): Promise<PairResponse> {
   });
   return {
     paired: true,
+    access_token: raw.access_token ? String(raw.access_token) : null,
     elder: {
       id: String(raw.elder_id ?? raw.id ?? "1"),
       name: String(raw.display_name ?? raw.name ?? "Elder"),
@@ -419,10 +422,13 @@ const URGENT_SOS_KEYWORDS = [
   "help",
   "sos",
   "emergency",
+  "హెల్ప్",
   "kapadandi",
   "kaapadandi",
   "kapad",
+  "kapadu",
   "కాపాడండి",
+  "కాపాడు",
   "సహాయం",
   "sahayam",
   "madad",

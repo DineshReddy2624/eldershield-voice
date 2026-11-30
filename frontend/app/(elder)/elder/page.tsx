@@ -32,6 +32,7 @@ import {
 } from "@/lib/api";
 import {
   captureSpeechTranscript,
+  hasSpeechRecognition,
   requestWakeLock,
   speakLine,
   startVoiceRecording,
@@ -185,15 +186,29 @@ export default function ElderMainPage() {
     dispatch({ type: "TAP_MIC" });
 
     try {
-      const transcriptPromise = captureSpeechTranscript(language, 7500);
-      const handle = await startVoiceRecording({ silenceMs: 1500, maxMs: 8000 });
-      recorderRef.current = handle;
-      const [clip, transcript] = await Promise.all([
-        handle.result,
-        transcriptPromise,
-      ]);
-      recorderRef.current = null;
+      let clipBlob = new Blob();
+      let clipMime = "audio/webm";
+      let transcript = "";
+
+      if (hasSpeechRecognition()) {
+        // Run SpeechRecognition alone on Android Chrome so MediaRecorder doesn't steal the mic
+        transcript = await captureSpeechTranscript(language, 7000);
+      } else {
+        const handle = await startVoiceRecording({ silenceMs: 1500, maxMs: 8000 });
+        recorderRef.current = handle;
+        const clip = await handle.result;
+        recorderRef.current = null;
+        clipBlob = clip.blob;
+        clipMime = clip.mimeType;
+      }
+
       dispatch({ type: "STOP_LISTENING" });
+
+      if (hasSpeechRecognition() && !transcript.trim()) {
+        dispatch({ type: "VOICE_RESULT", intent: "UNKNOWN", replyText: t.retry });
+        await speakLine(t.retry, null, language);
+        return;
+      }
 
       const voiceCtx: VoicePromptContext =
         ctx.state === "medicine_prompt"
@@ -205,8 +220,8 @@ export default function ElderMainPage() {
               : "NONE";
 
       const result = await interpretVoice(
-        clip.blob,
-        clip.mimeType,
+        clipBlob,
+        clipMime,
         language,
         transcript || "help",
         voiceCtx
@@ -219,7 +234,7 @@ export default function ElderMainPage() {
       await speakLine(result.reply_text, result.reply_audio, language);
     } catch {
       recorderRef.current = null;
-      dispatch({ type: "NETWORK_ERROR", message: t.retry });
+      dispatch({ type: "VOICE_RESULT", intent: "UNKNOWN", replyText: t.retry });
       await speakLine(t.retry, null, language);
     }
   }
@@ -278,7 +293,13 @@ export default function ElderMainPage() {
     setPairError(null);
     try {
       const res = await pairElderDevice(cleaned);
-      setElder(res.elder.id, res.elder.name, res.elder.language, true);
+      setElder(
+        res.elder.id,
+        res.elder.name,
+        res.elder.language,
+        true,
+        res.access_token
+      );
     } catch (err) {
       setPairError((err as Error).message);
     } finally {

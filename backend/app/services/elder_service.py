@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.core.deps import ACCESS_COOKIE_NAME, get_optional_elder_device
 from app.core.exceptions import AppError
-from app.core.security import decode_access_token
+from app.core.security import create_access_token, decode_access_token, hash_token
 from app.core.time import utcnow
 from app.database.session import get_db
 from app.models import ElderDevice, ElderFamilyLink, ElderProfile, FamilyContact, User
@@ -411,8 +411,13 @@ def upsert_elder_contacts(
     return list_elder_contacts(elder=elder, db=db)
 
 
-def pair_elder_device(payload: PairRequest, db: Session) -> PairResponse:
+def pair_elder_device(
+    payload: PairRequest,
+    db: Session,
+    settings: Optional[Settings] = None,
+) -> PairResponse:
     """Legacy one-step pairing endpoint preserved for backwards compatibility."""
+    active_settings = settings or get_settings()
     elder = (
         db.query(ElderProfile)
         .filter(ElderProfile.pairing_code == payload.pairing_code)
@@ -434,6 +439,32 @@ def pair_elder_device(payload: PairRequest, db: Session) -> PairResponse:
     if updated_rows == 0:
         raise AppError(409, "PAIRING_CODE_USED", "Pairing code has already been used.")
 
+    device = ElderDevice(
+        elder_id=elder.id,
+        device_identifier=f"legacy-{secrets.token_hex(8)}",
+        device_name="Elder Phone",
+        paired_at=paired_at,
+        last_seen_at=paired_at,
+        is_active=True,
+    )
+    db.add(device)
+    db.commit()
+    db.refresh(device)
+
+    access_jwt = create_access_token(
+        subject=f"device:{device.id}",
+        secret_key=active_settings.jwt_secret_key,
+        expires_minutes=active_settings.elder_device_token_expire_minutes,
+        extra_claims={
+            "token_type": "elder_device",
+            "role": "elder_device",
+            "device_id": device.id,
+            "elder_id": elder.id,
+        },
+    )
+    device.session_token_hash = hash_token(access_jwt)
+    db.commit()
+
     db.refresh(elder)
     return PairResponse(
         elder_id=elder.id,
@@ -441,4 +472,5 @@ def pair_elder_device(payload: PairRequest, db: Session) -> PairResponse:
         language=elder.language,
         timezone=elder.timezone,
         paired_at=elder.pairing_used_at or paired_at,
+        access_token=access_jwt,
     )

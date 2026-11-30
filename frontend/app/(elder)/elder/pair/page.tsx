@@ -31,7 +31,7 @@ export default function ElderPairPage() {
         setLoading(false);
         return;
       }
-      setElder(res.elder.id, res.elder.name, res.elder.language, true);
+      setElder(res.elder.id, res.elder.name, res.elder.language, true, res.access_token);
       router.push("/elder");
     } catch {
       setError("Could not connect to server. Please try again.");
