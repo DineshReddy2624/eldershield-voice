@@ -6,7 +6,9 @@ from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 
+from app.database.session import get_db
 from app.models import ElderProfile
 from app.services import events
 from app.services.elder_service import get_elder_access
@@ -20,6 +22,7 @@ router = APIRouter(prefix="/api", tags=["Stream"])
 async def stream_elder_events(
     request: Request,
     elder: ElderProfile = Depends(get_elder_access),
+    db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """
     Stream live SSE events (`sos_update`, `incident_event`, `medicine_update`,
@@ -29,9 +32,12 @@ async def stream_elder_events(
     permits unauthenticated access to the seeded demo elder, while non-demo access
     requires `fetch`-based streaming with Bearer auth or REST polling fallback.
     """
+    resolved_elder_id = elder.id
+    # Release the DB session back to the pool before starting the long-lived SSE stream.
+    db.close()
 
     async def event_generator() -> AsyncIterator[str]:
-        queue = events.subscribe(elder.id)
+        queue = events.subscribe(resolved_elder_id)
         try:
             yield ": connected\n\n"
             while True:
@@ -48,7 +54,7 @@ async def stream_elder_events(
         except asyncio.CancelledError:
             pass
         finally:
-            events.unsubscribe(elder.id, queue)
+            events.unsubscribe(resolved_elder_id, queue)
 
     return StreamingResponse(
         event_generator(),
