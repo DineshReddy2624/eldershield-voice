@@ -19,7 +19,10 @@ import time
 from typing import Any, Dict, List, Optional
 import urllib.request
 
-import psutil
+try:
+    import psutil
+except ImportError:
+    psutil = None  # type: ignore[assignment]
 
 CONVERSATION_CATEGORIES = frozenset(
     {
@@ -129,6 +132,8 @@ _SYSTEM_PROMPT = (
 
 def get_available_ram_gb() -> float:
     """Return currently available system RAM in GiB."""
+    if psutil is None:
+        return 2.0
     vm = psutil.virtual_memory()
     return round(vm.available / (1024 ** 3), 3)
 
