@@ -1,10 +1,21 @@
 export type VoiceUiState =
   | "idle"
+  | "initializing_mic"
   | "listening"
+  | "detecting_speech"
+  | "still_listening"
+  | "transcribing"
+  | "transcript_received"
+  | "understanding"
   | "processing"
   | "confirmation_required"
+  | "executing"
   | "speaking"
   | "completed"
+  | "needs_clarification"
+  | "action_failed"
+  | "asr_failed"
+  | "failed"
   | "error"
   | "sos_active";
 

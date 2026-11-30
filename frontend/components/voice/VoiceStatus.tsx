@@ -1,19 +1,58 @@
 "use client";
 
-import { Volume2, Mic, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Volume2, Mic, Loader2, AlertTriangle, CheckCircle2, HelpCircle, XCircle } from "lucide-react";
 import type { VoiceUiSession } from "@/lib/voice/voiceSessionManager";
 
-export function VoiceStatus({ session }: { session: VoiceUiSession }) {
-  const badgeConfig = {
+export function getVoiceStatusBadge(state: VoiceUiSession["state"], countdownSec?: number | null) {
+  return {
     idle: { label: "Ready — Tap Microphone to Speak", tone: "bg-[var(--color-surface-muted)] text-[var(--color-text)]", Icon: Mic },
-    listening: { label: "Listening... Speak Now", tone: "bg-[var(--color-primary)] text-white animate-pulse", Icon: Mic },
+    initializing_mic: { label: "Initializing Microphone...", tone: "bg-[var(--color-surface-muted)] text-[var(--color-primary)]", Icon: Loader2 },
+    listening: {
+      label:
+        countdownSec != null && countdownSec > 0
+          ? `Listening... Speak Now (${countdownSec}s)`
+          : "Listening... Speak Now",
+      tone: "bg-[var(--color-primary)] text-white animate-pulse",
+      Icon: Mic,
+    },
+    detecting_speech: {
+      label: "Hearing You... Keep Speaking",
+      tone: "bg-[var(--color-primary)] text-white",
+      Icon: Mic,
+    },
+    still_listening: {
+      label:
+        countdownSec != null && countdownSec > 0
+          ? `Still Listening... (${countdownSec}s)`
+          : "Still Listening...",
+      tone: "bg-[var(--color-primary)] text-white",
+      Icon: Mic,
+    },
+    transcribing: { label: "Transcribing speech...", tone: "bg-[var(--color-surface-muted)] text-[var(--color-primary)]", Icon: Loader2 },
+    transcript_received: { label: "Heard You — Processing...", tone: "bg-[var(--color-surface-muted)] text-[var(--color-primary)]", Icon: Loader2 },
+    understanding: { label: "Understanding...", tone: "bg-[var(--color-surface-muted)] text-[var(--color-primary)]", Icon: Loader2 },
     processing: { label: "Understanding...", tone: "bg-[var(--color-surface-muted)] text-[var(--color-primary)]", Icon: Loader2 },
-    confirmation_required: { label: "Please Confirm (Say Yes or Tap Confirm)", tone: "bg-[var(--color-warn-bg)] text-[var(--color-warn)]", Icon: AlertTriangle },
+    confirmation_required: { label: "Confirming — Say Yes or Tap Confirm", tone: "bg-[var(--color-warn-bg)] text-[var(--color-warn)]", Icon: AlertTriangle },
+    executing: { label: "Executing...", tone: "bg-[var(--color-surface-muted)] text-[var(--color-primary)]", Icon: Loader2 },
     speaking: { label: "Speaking...", tone: "bg-[var(--color-safe-bg)] text-[var(--color-safe)]", Icon: Volume2 },
-    completed: { label: "Done", tone: "bg-[var(--color-safe-bg)] text-[var(--color-safe)]", Icon: CheckCircle2 },
+    completed: { label: "Completed", tone: "bg-[var(--color-safe-bg)] text-[var(--color-safe)]", Icon: CheckCircle2 },
+    needs_clarification: { label: "Needs Clarification", tone: "bg-[var(--color-warn-bg)] text-[var(--color-warn)]", Icon: HelpCircle },
+    action_failed: { label: "Could Not Complete Action — Please Try Again", tone: "bg-[var(--color-warn-bg)] text-[var(--color-warn)]", Icon: XCircle },
+    failed: { label: "Action Failed", tone: "bg-[var(--color-danger)] text-white", Icon: XCircle },
+    asr_failed: { label: "Could Not Hear — Use Buttons or Try Again", tone: "bg-[var(--color-warn-bg)] text-[var(--color-warn)]", Icon: AlertTriangle },
     error: { label: "Could Not Hear — Use Buttons or Try Again", tone: "bg-[var(--color-warn-bg)] text-[var(--color-warn)]", Icon: AlertTriangle },
     sos_active: { label: "Emergency Alert Active", tone: "bg-[var(--color-danger)] text-white", Icon: AlertTriangle },
-  }[session.state];
+  }[state];
+}
+
+export function VoiceStatus({
+  session,
+  countdownSec,
+}: {
+  session: VoiceUiSession;
+  countdownSec?: number | null;
+}) {
+  const badgeConfig = getVoiceStatusBadge(session.state, countdownSec);
 
   const Icon = badgeConfig.Icon;
 

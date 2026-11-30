@@ -56,10 +56,10 @@ const ACTION_FEEDBACK_MESSAGES: Record<ElderButtonAction, Record<LanguageCode, s
     ta: "முந்தைய திரைக்குத் திரும்புகிறோம்.",
   },
   medicine_taken: {
-    en: "Thank you. Your medicine has been recorded as taken.",
-    te: "ధన్యవాదాలు. మీరు మందు వేసుకున్నారని నమోదు చేయబడింది.",
-    hi: "धन्यवाद। आपकी दवा ली गई के रूप में दर्ज हो गई है।",
-    ta: "நன்றி. உங்கள் மருந்து எடுத்துக்கொள்ளப்பட்டதாகப் பதிவு செய்யப்பட்டது.",
+    en: "Okay, thank you!",
+    te: "సరే, ధన్యవాదాలు!",
+    hi: "ठीक है, धन्यवाद!",
+    ta: "சரி, நன்றி!",
   },
   medicine_later: {
     en: "Okay, I will remind you again later.",

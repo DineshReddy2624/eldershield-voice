@@ -93,6 +93,7 @@ def delete_elder(
 def pair_device(
     payload: PairRequest,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> PairResponse:
     """Legacy one-step pairing endpoint preserved for compatibility."""
-    return pair_elder_device(payload=payload, db=db)
+    return pair_elder_device(payload=payload, db=db, settings=settings)

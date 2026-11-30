@@ -8,7 +8,6 @@ import type { LanguageCode } from "@/lib/api-types";
 import { speakLine, unlockAudioContext } from "@/lib/audio";
 import { getMessages } from "@/lib/i18n";
 import { useElderStore } from "@/lib/store";
-import { speakActionFeedback } from "@/lib/voice/actionFeedback";
 
 const LANGUAGES: { code: LanguageCode; label: string }[] = [
   { code: "te", label: "తెలుగు (Telugu)" },
@@ -29,14 +28,13 @@ export default function ElderLanguagePage() {
     unlockAudioContext();
     unlockAudio();
     setLanguage(lang);
+    const nextT = getMessages(lang);
+    await speakLine(nextT.ready, null, lang);
     try {
-      if (elderId) {
-        await setElderLanguage(elderId, lang);
-      }
+      await setElderLanguage(elderId, lang);
     } catch {
       // Keep local selection even if offline
     }
-    await speakActionFeedback("language_updated", lang);
     router.push("/elder");
   }
 

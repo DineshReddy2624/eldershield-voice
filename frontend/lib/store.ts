@@ -2,49 +2,65 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { LanguageCode } from "./api-types";
 
-export interface AdultUserSummary {
+export interface AuthUser {
   id: number;
   full_name: string;
   email: string;
   role: string;
-  preferred_language: string;
+  preferred_language: LanguageCode;
   phone_number?: string | null;
   relationship_to_elder?: string | null;
   address?: string | null;
   emergency_contact_name?: string | null;
   emergency_contact_phone?: string | null;
-  profile_completed?: boolean;
+  profile_completed: boolean;
+  is_email_verified: boolean;
 }
+
+interface AuthStore {
+  accessToken: string | null;
+  user: AuthUser | null;
+  setAuth: (token: string, user: AuthUser) => void;
+  setUser: (user: AuthUser) => void;
+  logout: () => void;
+}
+
+export const useAuthStore = create<AuthStore>()(
+  persist(
+    (set) => ({
+      accessToken: null,
+      user: null,
+      setAuth: (accessToken, user) => set({ accessToken, user }),
+      setUser: (user) => set({ user }),
+      logout: () => set({ accessToken: null, user: null }),
+    }),
+    {
+      name: "eldershield-auth-store",
+    }
+  )
+);
 
 interface ElderStore {
   elderId: string;
   elderName: string;
   language: LanguageCode;
+  paired: boolean;
+  deviceToken: string | null;
   audioUnlocked: boolean;
   micPermission: "unknown" | "granted" | "denied";
   demoMode: boolean;
-
-  // Separate Adult & Elder Device sessions (never shared)
-  adultToken: string | null;
-  adultUser: AdultUserSummary | null;
-  elderDeviceToken: string | null;
-  elderRefreshToken: string | null;
-
-  setElder: (elderId: string, elderName: string, language?: LanguageCode) => void;
+  setElder: (
+    elderId: string,
+    elderName: string,
+    language?: LanguageCode,
+    paired?: boolean,
+    deviceToken?: string | null
+  ) => void;
+  unpair: () => void;
   setLanguage: (lang: LanguageCode) => void;
   unlockAudio: () => void;
   setMicPermission: (status: "unknown" | "granted" | "denied") => void;
   setDemoMode: (enabled: boolean) => void;
-  setAdultSession: (token: string, user: AdultUserSummary) => void;
-  clearAdultSession: () => void;
-  setElderDeviceSession: (
-    accessToken: string,
-    refreshToken: string,
-    elderId: string,
-    elderName: string,
-    language?: LanguageCode
-  ) => void;
-  clearElderDeviceSession: () => void;
 }
 
 export const useElderStore = create<ElderStore>()(
@@ -53,61 +69,24 @@ export const useElderStore = create<ElderStore>()(
       elderId: "",
       elderName: "",
       language: "te",
+      paired: false,
+      deviceToken: null,
       audioUnlocked: false,
       micPermission: "unknown",
       demoMode: false,
-
-      adultToken: null,
-      adultUser: null,
-      elderDeviceToken: null,
-      elderRefreshToken: null,
-
-      setElder: (elderId, elderName, language) =>
+      setElder: (elderId, elderName, language, paired = true, deviceToken) =>
         set((state) => ({
           elderId,
           elderName,
           language: language ?? state.language,
+          paired,
+          deviceToken: deviceToken !== undefined ? deviceToken : state.deviceToken,
         })),
+      unpair: () => set({ paired: false, deviceToken: null }),
       setLanguage: (language) => set({ language }),
       unlockAudio: () => set({ audioUnlocked: true }),
       setMicPermission: (micPermission) => set({ micPermission }),
-      setDemoMode: (demoMode) =>
-        set((state) => ({
-          demoMode,
-          elderId: demoMode
-            ? state.elderId || "1"
-            : state.elderDeviceToken
-              ? state.elderId
-              : "",
-          elderName: demoMode
-            ? state.elderName || "Lakshmi Devi"
-            : state.elderDeviceToken
-              ? state.elderName
-              : "",
-        })),
-      setAdultSession: (adultToken, adultUser) => set({ adultToken, adultUser }),
-      clearAdultSession: () => set({ adultToken: null, adultUser: null }),
-      setElderDeviceSession: (
-        elderDeviceToken,
-        elderRefreshToken,
-        elderId,
-        elderName,
-        language
-      ) =>
-        set((state) => ({
-          elderDeviceToken,
-          elderRefreshToken,
-          elderId,
-          elderName,
-          language: language ?? state.language,
-        })),
-      clearElderDeviceSession: () =>
-        set((state) => ({
-          elderDeviceToken: null,
-          elderRefreshToken: null,
-          elderId: state.demoMode ? "1" : "",
-          elderName: state.demoMode ? "Lakshmi Devi" : "",
-        })),
+      setDemoMode: (demoMode) => set({ demoMode }),
     }),
     {
       name: "eldershield-elder-store",
@@ -115,12 +94,10 @@ export const useElderStore = create<ElderStore>()(
         elderId: state.elderId,
         elderName: state.elderName,
         language: state.language,
+        paired: state.paired,
+        deviceToken: state.deviceToken,
         micPermission: state.micPermission,
         demoMode: state.demoMode,
-        adultToken: state.adultToken,
-        adultUser: state.adultUser,
-        elderDeviceToken: state.elderDeviceToken,
-        elderRefreshToken: state.elderRefreshToken,
       }),
     }
   )

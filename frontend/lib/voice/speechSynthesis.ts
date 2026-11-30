@@ -1,15 +1,8 @@
 import type { LanguageCode } from "@/lib/api-types";
-import { synthesizeVoiceAudio } from "@/lib/api";
+import { audioPlaybackManager, type PlaybackResult } from "./audioPlaybackManager";
 import { getLocaleForLanguage } from "./languageManager";
 
-let activeAudioElement: HTMLAudioElement | null = null;
-
-export interface SpeechResult {
-  delivered: boolean;
-  reason?: "unsupported" | "empty" | "no_voice_for_language" | "error";
-  language: LanguageCode;
-  voiceName?: string;
-}
+export type SpeechResult = PlaybackResult;
 
 export interface VoiceAvailability {
   available: boolean;
@@ -24,13 +17,7 @@ export function isSpeechSynthesisSupported(): boolean {
 }
 
 export function stopSpeech(): void {
-  if (activeAudioElement) {
-    activeAudioElement.pause();
-    activeAudioElement = null;
-  }
-  if (isSpeechSynthesisSupported()) {
-    window.speechSynthesis.cancel();
-  }
+  audioPlaybackManager.stop();
 }
 
 function loadVoicesAsync(): Promise<SpeechSynthesisVoice[]> {
@@ -87,80 +74,7 @@ export async function speakText(
   text: string,
   language: LanguageCode,
   rateMode: "normal" | "slow" = "normal",
-  options?: { allowFallback?: boolean }
+  options?: { allowFallback?: boolean; playbackId?: string }
 ): Promise<SpeechResult> {
-  if (!isSpeechSynthesisSupported()) {
-    return { delivered: false, reason: "unsupported", language };
-  }
-  if (!text.trim()) {
-    return { delivered: false, reason: "empty", language };
-  }
-
-  stopSpeech();
-
-  // Prefer local backend offline TTS (Meta MMS-TTS) when operational
-  try {
-    const wavBlob = await synthesizeVoiceAudio(text, language);
-    if (wavBlob && wavBlob.size > 0 && typeof Audio !== "undefined") {
-      const url = URL.createObjectURL(wavBlob);
-      const played = await new Promise<SpeechResult>((resolve) => {
-        const audio = new Audio(url);
-        activeAudioElement = audio;
-        audio.playbackRate = rateMode === "slow" ? 0.8 : 1.0;
-        audio.onended = () => {
-          URL.revokeObjectURL(url);
-          if (activeAudioElement === audio) activeAudioElement = null;
-          resolve({ delivered: true, language, voiceName: `mms_tts_${language}` });
-        };
-        audio.onerror = () => {
-          URL.revokeObjectURL(url);
-          if (activeAudioElement === audio) activeAudioElement = null;
-          resolve({ delivered: false, reason: "error", language });
-        };
-        audio.play().catch(() => {
-          URL.revokeObjectURL(url);
-          if (activeAudioElement === audio) activeAudioElement = null;
-          resolve({ delivered: false, reason: "error", language });
-        });
-      });
-      if (played.delivered) {
-        return played;
-      }
-    }
-  } catch {
-    // Fall through to checked browser SpeechSynthesis (never silent English fallback)
-  }
-
-  const voices = await loadVoicesAsync();
-  const matchedVoice = findMatchingVoice(voices, language);
-
-  if (language !== "en" && voices.length > 0 && !matchedVoice && !options?.allowFallback) {
-    return {
-      delivered: false,
-      reason: "no_voice_for_language",
-      language,
-    };
-  }
-
-  return new Promise((resolve) => {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = getLocaleForLanguage(language);
-    utterance.rate = rateMode === "slow" ? 0.72 : 0.94;
-    if (matchedVoice) {
-      utterance.voice = matchedVoice;
-    }
-    utterance.onend = () =>
-      resolve({
-        delivered: true,
-        language,
-        voiceName: matchedVoice?.name,
-      });
-    utterance.onerror = () =>
-      resolve({
-        delivered: false,
-        reason: "error",
-        language,
-      });
-    window.speechSynthesis.speak(utterance);
-  });
+  return audioPlaybackManager.speak(text, language, rateMode, options);
 }

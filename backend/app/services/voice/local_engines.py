@@ -269,6 +269,7 @@ def transcribe_local(
             initial_prompt=ASR_INITIAL_PROMPTS.get(lang_code or "en"),
             beam_size=1,
             vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 1200, "speech_pad_ms": 400},
         )
         text = " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
         elapsed_ms = int((time.perf_counter() - start) * 1000)

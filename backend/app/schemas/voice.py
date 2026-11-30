@@ -10,6 +10,13 @@ from app.schemas._validators import normalize_trimmed_text
 SupportedLocale = Literal["te-IN", "hi-IN", "ta-IN", "en-IN"]
 VoiceContext = Literal["NONE", "MEDICINE_PROMPT", "CHECKIN_PROMPT", "SOS_CANCEL_WINDOW"]
 VoiceIntent = Literal["SOS", "HELP", "TAKEN", "LATER", "SAFE", "CANCEL", "UNKNOWN"]
+ActiveQuestionType = Literal[
+    "MEDICINE_PROMPT",
+    "CHECKIN_PROMPT",
+    "TAKEN_CONFIRM",
+    "LATER_CONFIRM",
+    "SOS_CONFIRM",
+]
 
 
 class VoiceInterpretRequest(BaseModel):
@@ -51,6 +58,9 @@ class VoiceCommandRequest(BaseModel):
     locale: SupportedLocale = "en-IN"
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     elder_id: Optional[int] = Field(default=None, ge=1)
+    active_medicine_log_id: Optional[int] = Field(default=None, ge=1)
+    active_question: Optional[ActiveQuestionType] = None
+    client_request_id: Optional[str] = Field(default=None, min_length=8, max_length=64)
 
     @field_validator("transcript")
     @classmethod
@@ -62,12 +72,14 @@ class VoiceCommandResponse(BaseModel):
     """Full voice assistant response with spoken text, state, and backend action result."""
 
     intent: str
+    category: Optional[str] = None
     confidence: float
     state: str
     reply_text: str
     speech_rate: str = "normal"
     language: str
     requires_confirmation: bool = False
+    needs_clarification: bool = False
     pending_action: Optional[str] = None
     navigation_target: Optional[str] = None
     action_result: Optional[Dict[str, Any]] = None

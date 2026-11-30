@@ -1,102 +1,200 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
-import { ArrowLeft, Save } from "lucide-react";
-import { updateAdultProfile } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { Save } from "lucide-react";
+import { BigButton } from "@/components/ui/BigButton";
+import { fetchAdultProfile, updateAdultProfile } from "@/lib/api";
 import type { LanguageCode } from "@/lib/api-types";
-import { useElderStore } from "@/lib/store";
-import { SUPPORTED_LANGUAGES } from "@/lib/voice/languageManager";
+import { useAuthStore } from "@/lib/store";
 
-export default function AdultProfilePage() {
+export default function FamilyProfilePage() {
   const router = useRouter();
-  const adultToken = useElderStore((s) => s.adultToken);
-  const adultUser = useElderStore((s) => s.adultUser);
-  const setAdultSession = useElderStore((s) => s.setAdultSession);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
 
-  const [fullName, setFullName] = useState(adultUser?.full_name ?? "");
-  const [phone, setPhone] = useState(adultUser?.phone_number ?? "");
-  const [language, setLanguage] = useState<LanguageCode>(
-    (adultUser?.preferred_language as LanguageCode) ?? "en"
+  const [fullName, setFullName] = useState(user?.full_name ?? "");
+  const [phoneNumber, setPhoneNumber] = useState(user?.phone_number ?? "");
+  const [preferredLanguage, setPreferredLanguage] = useState<LanguageCode>(
+    user?.preferred_language ?? "te"
   );
-  const [relationship, setRelationship] = useState(adultUser?.relationship_to_elder ?? "");
-  const [address, setAddress] = useState(adultUser?.address ?? "");
+  const [relationship, setRelationship] = useState(
+    user?.relationship_to_elder ?? "Son / Daughter"
+  );
+  const [address, setAddress] = useState(user?.address ?? "");
+  const [emergencyName, setEmergencyName] = useState(
+    user?.emergency_contact_name ?? ""
+  );
+  const [emergencyPhone, setEmergencyPhone] = useState(
+    user?.emergency_contact_phone ?? ""
+  );
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!accessToken) {
+      router.replace("/family/login");
+      return;
+    }
+    let active = true;
+    fetchAdultProfile()
+      .then((profile) => {
+        if (!active) return;
+        setUser(profile);
+        setFullName(profile.full_name ?? "");
+        setPhoneNumber(profile.phone_number ?? "");
+        setPreferredLanguage(profile.preferred_language ?? "te");
+        setRelationship(profile.relationship_to_elder ?? "Son / Daughter");
+        setAddress(profile.address ?? "");
+        setEmergencyName(profile.emergency_contact_name ?? "");
+        setEmergencyPhone(profile.emergency_contact_phone ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [accessToken, router, setUser]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!adultToken) {
-      router.push("/family/auth");
-      return;
-    }
-    setSaving(true);
     setError(null);
+    setBusy(true);
     try {
       const updated = await updateAdultProfile({
         full_name: fullName,
-        phone_number: phone,
-        preferred_language: language,
+        phone_number: phoneNumber,
+        preferred_language: preferredLanguage,
         relationship_to_elder: relationship,
         address: address || undefined,
+        emergency_contact_name: emergencyName,
+        emergency_contact_phone: emergencyPhone,
       });
-      setAdultSession(adultToken, updated);
-      router.push("/family");
+      setUser(updated);
+      router.push("/family/setup");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save profile.");
+      setError((err as Error).message);
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   }
 
+  if (!accessToken) return null;
+
   return (
-    <main className="mx-auto flex min-h-screen max-w-lg flex-col justify-center gap-6 p-6">
-      <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-extrabold">Adult Profile</h1>
-        <Link href="/family" className="flex items-center gap-1 text-sm font-bold text-[var(--color-primary)]">
-          <ArrowLeft className="h-4 w-4" />
-          <span>Dashboard</span>
-        </Link>
+    <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
+      <div>
+        <h1 className="text-3xl font-extrabold">Complete Family Details</h1>
+        <p className="mt-1 text-base text-[var(--color-text-muted)]">
+          Required once before setting up your elder&apos;s pairing code.
+        </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6">
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-bold">Full Name</span>
-          <input required value={fullName} onChange={(e) => setFullName(e.target.value)} className="rounded-xl border border-[var(--color-border)] px-3 py-2" />
+      {error && (
+        <p className="rounded-xl bg-[var(--color-warn-bg)] p-4 text-base font-bold text-[var(--color-warn)]">
+          {error}
+        </p>
+      )}
+
+      <form
+        onSubmit={handleSubmit}
+        className="flex flex-col gap-4 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-5"
+      >
+        <label className="flex flex-col gap-1.5">
+          <span className="text-base font-bold">Your Full Name</span>
+          <input
+            type="text"
+            required
+            minLength={2}
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
+          />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-bold">Phone Number</span>
-          <input required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+919876543210" className="rounded-xl border border-[var(--color-border)] px-3 py-2" />
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-base font-bold">Your Phone Number</span>
+          <input
+            type="tel"
+            required
+            minLength={7}
+            value={phoneNumber}
+            onChange={(e) => setPhoneNumber(e.target.value)}
+            placeholder="+919876543210"
+            className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
+          />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-bold">Preferred Language</span>
-          <select value={language} onChange={(e) => setLanguage(e.target.value as LanguageCode)} className="rounded-xl border border-[var(--color-border)] px-3 py-2">
-            {SUPPORTED_LANGUAGES.map((l) => (
-              <option key={l.code} value={l.code}>{l.nativeName} ({l.name})</option>
-            ))}
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-base font-bold">Relationship to Elder</span>
+          <input
+            type="text"
+            required
+            minLength={2}
+            value={relationship}
+            onChange={(e) => setRelationship(e.target.value)}
+            placeholder="Son / Daughter / Caregiver"
+            className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-base font-bold">Preferred Language</span>
+          <select
+            value={preferredLanguage}
+            onChange={(e) => setPreferredLanguage(e.target.value as LanguageCode)}
+            className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] bg-white px-4 text-lg"
+          >
+            <option value="te">Telugu (తెలుగు)</option>
+            <option value="hi">Hindi (हिन्दी)</option>
+            <option value="ta">Tamil (தமிழ்)</option>
+            <option value="en">English</option>
           </select>
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-bold">Relationship to Elder</span>
-          <input required value={relationship} onChange={(e) => setRelationship(e.target.value)} placeholder="Son / Daughter / Caregiver" className="rounded-xl border border-[var(--color-border)] px-3 py-2" />
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-base font-bold">Address (optional)</span>
+          <input
+            type="text"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder="Hyderabad, Telangana"
+            className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
+          />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-sm font-bold">Address (Optional)</span>
-          <input value={address} onChange={(e) => setAddress(e.target.value)} className="rounded-xl border border-[var(--color-border)] px-3 py-2" />
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-base font-bold">Backup Emergency Contact Name</span>
+          <input
+            type="text"
+            required
+            minLength={2}
+            value={emergencyName}
+            onChange={(e) => setEmergencyName(e.target.value)}
+            placeholder="Anitha"
+            className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
+          />
         </label>
-        <p className="rounded-xl bg-[var(--color-surface-muted)] p-3 text-xs font-semibold text-[var(--color-text-muted)]">
-          Elder emergency &amp; family contacts are configured once in{" "}
-          <Link href="/family/setup" className="text-[var(--color-primary)] underline">
-            Setup
-          </Link>
-          .
-        </p>
-        {error && <p className="rounded-lg bg-[var(--color-warn-bg)] p-3 text-sm font-bold text-[var(--color-warn)]">{error}</p>}
-        <button type="submit" disabled={saving} className="flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-3 font-bold text-white">
-          <Save className="h-4 w-4" />
-          <span>{saving ? "Saving..." : "Save Profile"}</span>
-        </button>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-base font-bold">Backup Emergency Contact Phone</span>
+          <input
+            type="tel"
+            required
+            minLength={7}
+            value={emergencyPhone}
+            onChange={(e) => setEmergencyPhone(e.target.value)}
+            placeholder="+919876543211"
+            className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
+          />
+        </label>
+
+        <BigButton
+          type="submit"
+          icon={<Save className="h-7 w-7" />}
+          label={busy ? "Saving..." : "Save & Continue to Elder Setup"}
+          disabled={busy}
+        />
       </form>
     </main>
   );

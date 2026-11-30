@@ -153,7 +153,7 @@ def test_medicine_no_response_retry_then_missed_and_closed_409(
     medicine_service.tick(db=db_session, now=t0 + timedelta(seconds=40), settings=settings)
     db_session.refresh(row)
     assert row.status == MedicineStatus.MISSED_UNCONFIRMED
-    assert row.next_reminder_at is None
+    assert row.next_reminder_at is not None
 
     notifs = db_session.query(NotificationLog).all()
     assert len(notifs) == 1

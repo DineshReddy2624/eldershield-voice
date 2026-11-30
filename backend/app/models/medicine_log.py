@@ -38,12 +38,21 @@ class MedicineLog(Base):
         String(40), nullable=False, default="scheduled"
     )
     response_method: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    last_response_text: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    last_response_language: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    last_translated_response: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     scheduled_for: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     triggered_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     responded_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     deferred_until: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     next_reminder_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
     retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    missed_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_attempt_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    displayed_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    acknowledged_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime(), nullable=True)
+    delivery_event_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utcnow, nullable=False
     )

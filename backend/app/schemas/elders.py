@@ -111,3 +111,5 @@ class PairResponse(UTCBaseModel):
     language: LanguageCode
     timezone: str
     paired_at: UTCDatetime
+    access_token: Optional[str] = None
+    token_type: str = "bearer"

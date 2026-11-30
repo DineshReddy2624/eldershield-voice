@@ -19,13 +19,16 @@ class CheckinStatusResponse(UTCBaseModel):
     responded_at: Optional[UTCDatetime] = None
     reminder_count: int = 0
     next_reminder_at: Optional[UTCDatetime] = None
+    help_requested: bool = False
 
 
 class CheckinRespondRequest(BaseModel):
-    """Payload to confirm safety during a daily check-in."""
+    """Payload to confirm safety or report concern during a daily check-in."""
 
     elder_id: Optional[int] = Field(default=None, ge=1)
-    action: Literal["SAFE"] = "SAFE"
+    action: Literal["SAFE", "NOT_SAFE", "NEED_HELP"] = "SAFE"
+    response_method: Literal["manual", "voice"] = "manual"
+    original_transcript: Optional[str] = Field(default=None, max_length=500)
 
 
 class CheckinRespondResponse(UTCBaseModel):
@@ -36,3 +39,5 @@ class CheckinRespondResponse(UTCBaseModel):
     status: CheckinStatus
     status_label: str = Field(..., max_length=120)
     responded_at: UTCDatetime
+    help_requested: bool = False
+    notification_created: bool = False

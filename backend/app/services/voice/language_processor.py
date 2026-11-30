@@ -1,6 +1,7 @@
 """Transcript normalization and language/locale mapping for te, hi, ta, en."""
 
 import re
+import unicodedata
 from typing import Dict, Optional, Tuple
 
 SUPPORTED_LANGUAGES: Tuple[Dict[str, str], ...] = (
@@ -42,8 +43,10 @@ def resolve_bcp47_locale(locale_or_lang: str) -> str:
 
 
 def normalize_transcript(transcript: str) -> str:
-    """Lowercase and normalize whitespace/punctuation while preserving Indic Unicode scripts."""
-    cleaned = (transcript or "").strip().lower()
+    """NFC-normalize, strip zero-width chars, and normalize whitespace/punctuation while preserving Indic scripts."""
+    cleaned = unicodedata.normalize("NFC", transcript or "")
+    cleaned = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", cleaned)
+    cleaned = cleaned.strip().lower()
     cleaned = re.sub(r"[?!.,।|]+", " ", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned

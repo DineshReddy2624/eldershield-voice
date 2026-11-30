@@ -25,13 +25,105 @@ from app.models import (
     User,
 )
 from app.schemas.medicine import (
+    MedicineCreateRequest,
     MedicineListResponse,
     MedicineRespondResponse,
     MedicineResponse,
+    MedicineUpdateRequest,
 )
 from app.services import events
 from app.services.elder_service import authorize_elder_access
 from app.services.notification import DemoNotificationAdapter
+
+
+def create_medicine_for_elder(
+    *,
+    db: Session,
+    elder: ElderProfile,
+    payload: MedicineCreateRequest,
+) -> MedicineResponse:
+    """Create a medicine entry for an elder."""
+    med = Medicine(
+        elder_id=elder.id,
+        name=payload.name,
+        dosage_label=payload.dosage_label,
+        instructions=payload.instructions,
+        active=payload.active,
+    )
+    db.add(med)
+    db.commit()
+    db.refresh(med)
+    return MedicineResponse(
+        id=med.id,
+        elder_id=med.elder_id,
+        name=med.name,
+        dosage_label=med.dosage_label,
+        instructions=med.instructions,
+        active=med.active,
+    )
+
+
+def respond_to_medicine_by_id(
+    *,
+    db: Session,
+    medicine_id: int,
+    action: str,
+    user: Optional[User],
+    settings: Settings,
+    device: Optional[object] = None,
+) -> MedicineRespondResponse:
+    """Record TAKEN or LATER for a medicine, creating today's log if not yet prompted."""
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if med is None:
+        raise AppError(404, "MEDICINE_NOT_FOUND", "Medicine not found.")
+
+    elder = authorize_elder_access(
+        elder_id=med.elder_id, user=user, db=db, settings=settings, device=device
+    )
+    _, day_start_utc, day_end_utc = get_elder_today_window_utc(elder.timezone)
+    log = (
+        db.query(MedicineLog)
+        .filter(
+            MedicineLog.elder_id == elder.id,
+            MedicineLog.medicine_id == med.id,
+            MedicineLog.scheduled_for >= day_start_utc,
+            MedicineLog.scheduled_for < day_end_utc,
+        )
+        .order_by(MedicineLog.scheduled_for.desc(), MedicineLog.id.desc())
+        .first()
+    )
+    if log is None:
+        sched = (
+            db.query(Schedule)
+            .filter(Schedule.elder_id == elder.id, Schedule.medicine_id == med.id)
+            .order_by(Schedule.id.asc())
+            .first()
+        )
+        if sched is None:
+            raise AppError(404, "SCHEDULE_NOT_FOUND", "No schedule found for this medicine.")
+        now_utc = utcnow()
+        log = MedicineLog(
+            elder_id=elder.id,
+            medicine_id=med.id,
+            schedule_id=sched.id,
+            scheduled_for=now_utc,
+            status=MedicineStatus.PENDING,
+            triggered_at=now_utc,
+            retry_count=0,
+        )
+        db.add(log)
+        db.commit()
+        db.refresh(log)
+
+    return respond_to_medicine_log(
+        db=db,
+        log_id=log.id,
+        action=action,
+        user=user,
+        settings=settings,
+        expected_elder_id=elder.id,
+        device=device,
+    )
 
 
 def list_medicines_with_today_status(
@@ -101,8 +193,17 @@ def list_medicines_with_today_status(
                     active_log_id=log.id,
                     delivery_status=log.delivery_status,
                     response_method=log.response_method,
+                    last_response_text=log.last_response_text,
+                    last_response_language=log.last_response_language,
+                    last_translated_response=log.last_translated_response,
                     retry_count=log.retry_count,
+                    attempt_count=log.attempt_count,
+                    missed_count=log.missed_count,
                     triggered_at=log.triggered_at,
+                    last_attempt_at=log.last_attempt_at,
+                    displayed_at=log.displayed_at,
+                    acknowledged_at=log.acknowledged_at,
+                    delivery_event_id=log.delivery_event_id,
                     deferred_until=log.deferred_until,
                     scheduled_for=log.scheduled_for,
                     next_reminder_at=log.next_reminder_at,
@@ -168,6 +269,10 @@ def respond_to_medicine_log(
     device: Optional[object] = None,
     defer_minutes: Optional[int] = None,
     response_method: str = "touch",
+    delivery_status_override: Optional[str] = None,
+    last_response_text: Optional[str] = None,
+    last_response_language: Optional[str] = None,
+    last_translated_response: Optional[str] = None,
 ) -> MedicineRespondResponse:
     """Record TAKEN or LATER on a medicine reminder log with idempotency and closed-prompt guard."""
     log = db.query(MedicineLog).filter(MedicineLog.id == log_id).first()
@@ -202,15 +307,24 @@ def respond_to_medicine_log(
             .filter(
                 MedicineLog.id == log.id,
                 MedicineLog.status.in_(
-                    [MedicineStatus.PENDING, MedicineStatus.LATER, MedicineStatus.DELAYED]
+                    [
+                        MedicineStatus.PENDING,
+                        MedicineStatus.LATER,
+                        MedicineStatus.DELAYED,
+                    ]
                 ),
             )
             .update(
                 {
                     "status": MedicineStatus.TAKEN,
-                    "delivery_status": "acknowledged",
+                    "delivery_status": delivery_status_override or "acknowledged",
                     "response_method": response_method,
+                    "last_response_text": last_response_text,
+                    "last_response_language": last_response_language,
+                    "last_translated_response": last_translated_response,
                     "responded_at": current_time,
+                    "acknowledged_at": current_time,
+                    "deferred_until": None,
                     "next_reminder_at": None,
                 },
                 synchronize_session=False,
@@ -243,7 +357,7 @@ def respond_to_medicine_log(
         )
         return _to_respond_schema(log)
 
-    if action == "LATER":
+    if action in ("LATER", "NOT_TAKEN"):
         if log.status == MedicineStatus.TAKEN:
             raise AppError(
                 409,
@@ -251,8 +365,13 @@ def respond_to_medicine_log(
                 "Medicine dose has already been marked as taken.",
             )
 
-        defer_mins = defer_minutes if defer_minutes is not None else settings.medicine_later_min
+        defer_mins = (
+            defer_minutes
+            if defer_minutes is not None
+            else (settings.medicine_followup_min if action == "NOT_TAKEN" else settings.medicine_later_min)
+        )
         defer_until = current_time + timedelta(minutes=defer_mins)
+        target_status = MedicineStatus.PENDING if action == "NOT_TAKEN" else MedicineStatus.LATER
         updated = (
             db.query(MedicineLog)
             .filter(
@@ -263,12 +382,16 @@ def respond_to_medicine_log(
             )
             .update(
                 {
-                    "status": MedicineStatus.LATER,
-                    "delivery_status": "deferred",
+                    "status": target_status,
+                    "delivery_status": delivery_status_override or ("not_taken" if action == "NOT_TAKEN" else "deferred"),
                     "response_method": response_method,
+                    "last_response_text": last_response_text,
+                    "last_response_language": last_response_language,
+                    "last_translated_response": last_translated_response,
                     "responded_at": current_time,
                     "deferred_until": defer_until,
                     "next_reminder_at": defer_until,
+                    "retry_count": 0,
                 },
                 synchronize_session=False,
             )
@@ -297,6 +420,26 @@ def respond_to_medicine_log(
         )
         return _to_respond_schema(log)
 
+    if action == "CANCEL_FOLLOWUP":
+        if device is not None:
+            raise AppError(403, "ADULT_ONLY", "Only an Adult caregiver can cancel medicine follow-ups.")
+        if log.status == MedicineStatus.TAKEN:
+            return _to_respond_schema(log)
+        db.query(MedicineLog).filter(MedicineLog.id == log.id).update(
+            {
+                "status": MedicineStatus.MISSED_UNCONFIRMED,
+                "delivery_status": "cancelled_by_adult",
+                "next_reminder_at": None,
+                "deferred_until": None,
+                "responded_at": current_time,
+            },
+            synchronize_session=False,
+        )
+        db.commit()
+        db.expire(log)
+        db.refresh(log)
+        return _to_respond_schema(log)
+
     raise AppError(422, "INVALID_ACTION", "Unsupported medicine action.")
 
 
@@ -317,11 +460,37 @@ def update_medicine_delivery_status(
     authorize_elder_access(
         elder_id=log.elder_id, user=user, db=db, settings=settings, device=device
     )
+    now_utc = utcnow()
     log.delivery_status = delivery_status
     if log.triggered_at is None:
-        log.triggered_at = utcnow()
+        log.triggered_at = now_utc
+    if delivery_status in ("delivered_to_active_session", "displayed") and log.displayed_at is None:
+        log.displayed_at = now_utc
+    if delivery_status == "acknowledged" and log.acknowledged_at is None:
+        log.acknowledged_at = now_utc
     db.commit()
     db.refresh(log)
+
+    if delivery_status in ("delivery_failed", "failed"):
+        try:
+            from app.services import adult_notification_service
+
+            elder_row = db.query(ElderProfile).filter(ElderProfile.id == log.elder_id).first()
+            med_row = db.query(Medicine).filter(Medicine.id == log.medicine_id).first()
+            if elder_row is not None:
+                adult_notification_service.emit_adult_notification(
+                    db=db,
+                    elder=elder_row,
+                    event_type="MEDICINE_DELIVERY_FAILED",
+                    medicine_log_id=log.id,
+                    schedule_id=log.schedule_id,
+                    medicine_name=med_row.name if med_row else None,
+                    medicine_status=log.status.value,
+                    dedupe_key=f"med-delivery-failed-{log.id}-att-{log.attempt_count}",
+                )
+        except Exception:
+            pass
+
     events.publish(
         log.elder_id,
         "medicine_update",
@@ -331,6 +500,7 @@ def update_medicine_delivery_status(
             "medicine_id": log.medicine_id,
             "delivery_status": delivery_status,
             "status": log.status.value,
+            "attempt_count": log.attempt_count,
         },
     )
     return _to_respond_schema(log)
@@ -355,18 +525,48 @@ def tick(
     touched_ids: List[int] = []
     re_prompted_ids: set[int] = set()
 
-    # 1. Re-prompt due LATER logs
-    due_later = (
-        db.query(MedicineLog.id, MedicineLog.elder_id, MedicineLog.medicine_id)
-        .filter(
-            MedicineLog.status == MedicineStatus.LATER,
+    # 1. Re-prompt due LATER, NOT_TAKEN, and MISSED_UNCONFIRMED follow-up logs
+    from sqlalchemy import and_, or_
+
+    due_followup_filter = or_(
+        and_(
+            MedicineLog.status.in_([MedicineStatus.LATER, MedicineStatus.MISSED_UNCONFIRMED]),
             MedicineLog.next_reminder_at.is_not(None),
             MedicineLog.next_reminder_at <= current_time,
+        ),
+        and_(
+            MedicineLog.status == MedicineStatus.PENDING,
+            MedicineLog.delivery_status == "not_taken",
+            MedicineLog.deferred_until.is_not(None),
+            MedicineLog.deferred_until <= current_time,
+        ),
+    )
+    due_later = (
+        db.query(
+            MedicineLog.id,
+            MedicineLog.elder_id,
+            MedicineLog.medicine_id,
+            MedicineLog.schedule_id,
+            MedicineLog.attempt_count,
+            MedicineLog.status,
         )
+        .filter(due_followup_filter)
         .order_by(MedicineLog.next_reminder_at.asc(), MedicineLog.id.asc())
         .all()
     )
-    for log_id, elder_id, medicine_id in due_later:
+    for log_id, elder_id, medicine_id, schedule_id, cur_attempt, prev_status in due_later:
+        sched_row = db.query(Schedule).filter(Schedule.id == schedule_id).first()
+        med_row = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+        if sched_row is None or not sched_row.enabled or med_row is None or not med_row.active:
+            db.query(MedicineLog).filter(MedicineLog.id == log_id).update(
+                {"next_reminder_at": None, "deferred_until": None},
+                synchronize_session=False,
+            )
+            db.commit()
+            continue
+
+        new_attempt = (cur_attempt or 1) + 1
+        new_event_id = f"med-{log_id}-att-{new_attempt}"
         new_deadline = current_time + timedelta(
             seconds=active_settings.medicine_no_response_sec
         )
@@ -374,17 +574,18 @@ def tick(
             db.query(MedicineLog)
             .filter(
                 MedicineLog.id == log_id,
-                MedicineLog.status == MedicineStatus.LATER,
-                MedicineLog.next_reminder_at.is_not(None),
-                MedicineLog.next_reminder_at <= current_time,
+                due_followup_filter,
             )
             .update(
                 {
                     "status": MedicineStatus.PENDING,
                     "retry_count": 0,
+                    "attempt_count": new_attempt,
                     "next_reminder_at": new_deadline,
-                    "delivery_status": "triggered",
+                    "delivery_status": "dispatched",
+                    "delivery_event_id": new_event_id,
                     "triggered_at": current_time,
+                    "last_attempt_at": current_time,
                     "deferred_until": None,
                 },
                 synchronize_session=False,
@@ -396,6 +597,23 @@ def tick(
         db.commit()
         re_prompted_ids.add(log_id)
         touched_ids.append(log_id)
+        try:
+            from app.services import adult_notification_service
+
+            elder_row = db.query(ElderProfile).filter(ElderProfile.id == elder_id).first()
+            if elder_row is not None:
+                adult_notification_service.emit_adult_notification(
+                    db=db,
+                    elder=elder_row,
+                    event_type="MEDICINE_FOLLOWUP_TRIGGERED",
+                    medicine_log_id=log_id,
+                    schedule_id=schedule_id,
+                    medicine_name=med_row.name,
+                    medicine_status=MedicineStatus.PENDING.value,
+                    dedupe_key=f"med-followup-due-{log_id}-att-{new_attempt}",
+                )
+        except Exception:
+            pass
         events.publish(
             elder_id,
             "medicine_update",
@@ -403,8 +621,14 @@ def tick(
                 "event": "reminder",
                 "medicine_log_id": log_id,
                 "medicine_id": medicine_id,
+                "schedule_id": schedule_id,
+                "medicine_name": med_row.name,
+                "scheduled_time": sched_row.scheduled_time,
+                "attempt_count": new_attempt,
+                "delivery_event_id": new_event_id,
+                "is_followup": True,
                 "status": MedicineStatus.PENDING.value,
-                "reason": "LATER_DUE",
+                "reason": "LATER_DUE" if prev_status == MedicineStatus.LATER else "FOLLOWUP_DUE",
             },
         )
 
@@ -414,20 +638,24 @@ def tick(
             MedicineLog.id,
             MedicineLog.elder_id,
             MedicineLog.medicine_id,
+            MedicineLog.schedule_id,
             MedicineLog.retry_count,
+            MedicineLog.attempt_count,
+            MedicineLog.missed_count,
         )
         .filter(
             MedicineLog.status == MedicineStatus.PENDING,
+            MedicineLog.delivery_status != "not_taken",
             MedicineLog.next_reminder_at.is_not(None),
             MedicineLog.next_reminder_at <= current_time,
         )
         .order_by(MedicineLog.next_reminder_at.asc(), MedicineLog.id.asc())
         .all()
     )
-    for log_id, elder_id, medicine_id, retry_cnt in due_pending:
+    for log_id, elder_id, medicine_id, schedule_id, retry_cnt, attempt_cnt, missed_cnt in due_pending:
         if log_id in re_prompted_ids:
             continue
-        if retry_cnt == 0:
+        if retry_cnt < active_settings.medicine_max_retries:
             retry_deadline = current_time + timedelta(
                 seconds=active_settings.medicine_no_response_sec
             )
@@ -436,13 +664,13 @@ def tick(
                 .filter(
                     MedicineLog.id == log_id,
                     MedicineLog.status == MedicineStatus.PENDING,
-                    MedicineLog.retry_count == 0,
+                    MedicineLog.retry_count == retry_cnt,
                     MedicineLog.next_reminder_at.is_not(None),
                     MedicineLog.next_reminder_at <= current_time,
                 )
                 .update(
                     {
-                        "retry_count": 1,
+                        "retry_count": retry_cnt + 1,
                         "next_reminder_at": retry_deadline,
                         "delivery_status": "triggered",
                         "triggered_at": current_time,
@@ -468,19 +696,29 @@ def tick(
             )
         else:
             try:
+                sched_row = db.query(Schedule).filter(Schedule.id == schedule_id).first()
+                sched_active = bool(sched_row is not None and sched_row.enabled)
+                next_followup_at = (
+                    current_time + timedelta(minutes=active_settings.medicine_followup_min)
+                    if sched_active
+                    else None
+                )
+                new_missed = (missed_cnt or 0) + 1
                 claimed = (
                     db.query(MedicineLog)
                     .filter(
                         MedicineLog.id == log_id,
                         MedicineLog.status == MedicineStatus.PENDING,
-                        MedicineLog.retry_count >= 1,
+                        MedicineLog.retry_count >= active_settings.medicine_max_retries,
                         MedicineLog.next_reminder_at.is_not(None),
                         MedicineLog.next_reminder_at <= current_time,
                     )
                     .update(
                         {
                             "status": MedicineStatus.MISSED_UNCONFIRMED,
-                            "next_reminder_at": None,
+                            "missed_count": new_missed,
+                            "next_reminder_at": next_followup_at,
+                            "deferred_until": next_followup_at,
                             "delivery_status": "missed",
                         },
                         synchronize_session=False,
@@ -494,17 +732,54 @@ def tick(
                     db=db,
                     elder_id=elder_id,
                     event_type="medicine_update",
-                    message="Medicine reminder missed or unconfirmed (simulated)",
-                    provider_reference=f"demo-med-missed-{log_id}",
+                    message="Medicine reminder missed or unconfirmed",
+                    provider_reference=f"demo-med-missed-{log_id}-att-{attempt_cnt or 1}",
                     extra_payload={
                         "event": "missed",
                         "medicine_log_id": log_id,
                         "medicine_id": medicine_id,
                         "status": MedicineStatus.MISSED_UNCONFIRMED.value,
+                        "attempt_count": attempt_cnt or 1,
+                        "missed_count": new_missed,
+                        "next_reminder_at": format_utc_iso(next_followup_at) if next_followup_at else None,
                     },
                     now=current_time,
                 )
                 db.commit()
+                try:
+                    from app.services import adult_notification_service
+
+                    elder_row = db.query(ElderProfile).filter(ElderProfile.id == elder_id).first()
+                    med_row = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+                    if elder_row is not None:
+                        adult_notification_service.emit_adult_notification(
+                            db=db,
+                            elder=elder_row,
+                            event_type="MEDICINE_REMINDER_MISSED",
+                            medicine_log_id=log_id,
+                            schedule_id=schedule_id,
+                            medicine_name=med_row.name if med_row else None,
+                            medicine_status=MedicineStatus.MISSED_UNCONFIRMED.value,
+                            next_reminder_at=next_followup_at,
+                            next_reminder_minutes=active_settings.medicine_followup_min,
+                            dedupe_key=f"med-missed-{log_id}-att-{attempt_cnt or 1}",
+                        )
+                except Exception:
+                    pass
+                events.publish(
+                    elder_id,
+                    "medicine_update",
+                    {
+                        "event": "missed",
+                        "medicine_log_id": log_id,
+                        "medicine_id": medicine_id,
+                        "schedule_id": schedule_id,
+                        "status": MedicineStatus.MISSED_UNCONFIRMED.value,
+                        "attempt_count": attempt_cnt or 1,
+                        "missed_count": new_missed,
+                        "next_reminder_at": format_utc_iso(next_followup_at) if next_followup_at else None,
+                    },
+                )
                 touched_ids.append(log_id)
             except Exception:
                 db.rollback()
@@ -527,6 +802,21 @@ def tick(
         local_today, _, _ = get_elder_today_window_utc(
             sched.timezone, now_utc=current_time
         )
+        if getattr(sched, "recurrence_type", "DAILY") == "DATE_RANGE":
+            if sched.start_date is not None and local_today < sched.start_date:
+                continue
+            if sched.end_date is not None and local_today > sched.end_date:
+                sched.enabled = False
+                if sched.completed_at is None:
+                    sched.completed_at = current_time
+                db.commit()
+                events.publish(
+                    sched.elder_id,
+                    "schedule_update",
+                    {"event": "completed", "schedule_id": sched.id},
+                )
+                continue
+
         slot_utc = combine_local_slot_to_utc(
             local_today, sched.scheduled_time, sched.timezone
         )
@@ -544,18 +834,23 @@ def tick(
         if exists is not None:
             continue
 
+        new_event_id = f"med-due-{sched.id}-{int(slot_utc.timestamp())}"
         new_log = MedicineLog(
             elder_id=sched.elder_id,
             medicine_id=med.id,
             schedule_id=sched.id,
             status=MedicineStatus.PENDING,
-            delivery_status="triggered",
+            delivery_status="dispatched",
+            delivery_event_id=new_event_id,
             scheduled_for=slot_utc,
             triggered_at=current_time,
+            last_attempt_at=current_time,
             responded_at=None,
             next_reminder_at=current_time
             + timedelta(seconds=active_settings.medicine_no_response_sec),
             retry_count=0,
+            attempt_count=1,
+            missed_count=0,
             created_at=current_time,
         )
         db.add(new_log)
@@ -567,6 +862,23 @@ def tick(
 
         db.refresh(new_log)
         touched_ids.append(new_log.id)
+        try:
+            from app.services import adult_notification_service
+
+            elder_row = db.query(ElderProfile).filter(ElderProfile.id == sched.elder_id).first()
+            if elder_row is not None:
+                adult_notification_service.emit_adult_notification(
+                    db=db,
+                    elder=elder_row,
+                    event_type="MEDICINE_REMINDER_TRIGGERED",
+                    medicine_log_id=new_log.id,
+                    schedule_id=sched.id,
+                    medicine_name=med.name,
+                    medicine_status=MedicineStatus.PENDING.value,
+                    dedupe_key=f"med-triggered-{new_log.id}-att-1",
+                )
+        except Exception:
+            pass
         events.publish(
             sched.elder_id,
             "medicine_update",
@@ -574,10 +886,70 @@ def tick(
                 "event": "prompt",
                 "medicine_log_id": new_log.id,
                 "medicine_id": med.id,
+                "schedule_id": sched.id,
                 "medicine_name": med.name,
+                "scheduled_time": sched.scheduled_time,
+                "attempt_count": 1,
+                "delivery_event_id": new_event_id,
+                "is_followup": False,
                 "status": MedicineStatus.PENDING.value,
                 "scheduled_for": format_utc_iso(slot_utc),
+                "reason": "SCHEDULED_DUE",
             },
         )
 
     return touched_ids
+
+
+def update_medicine_for_elder(
+    *,
+    db: Session,
+    medicine_id: int,
+    payload: MedicineUpdateRequest,
+    adult: User,
+    settings: Settings,
+) -> MedicineResponse:
+    """Update an existing medicine's name, dosage, instructions, or active flag (Adult only)."""
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if med is None:
+        raise AppError(404, "MEDICINE_NOT_FOUND", "Medicine not found.")
+    authorize_elder_access(elder_id=med.elder_id, user=adult, db=db, settings=settings)
+
+    if payload.name is not None:
+        med.name = payload.name
+    if payload.dosage_label is not None:
+        med.dosage_label = payload.dosage_label
+    if payload.instructions is not None:
+        med.instructions = payload.instructions
+    if payload.active is not None:
+        med.active = payload.active
+
+    db.commit()
+    db.refresh(med)
+    return MedicineResponse(
+        id=med.id,
+        elder_id=med.elder_id,
+        name=med.name,
+        dosage_label=med.dosage_label,
+        instructions=med.instructions,
+        active=med.active,
+    )
+
+
+def delete_medicine_for_elder(
+    *,
+    db: Session,
+    medicine_id: int,
+    adult: User,
+    settings: Settings,
+) -> None:
+    """Delete a medicine and its linked schedules and logs (Adult only)."""
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if med is None:
+        raise AppError(404, "MEDICINE_NOT_FOUND", "Medicine not found.")
+    authorize_elder_access(elder_id=med.elder_id, user=adult, db=db, settings=settings)
+
+    db.query(MedicineLog).filter(MedicineLog.medicine_id == med.id).delete(synchronize_session=False)
+    db.query(Schedule).filter(Schedule.medicine_id == med.id).delete(synchronize_session=False)
+    db.delete(med)
+    db.commit()

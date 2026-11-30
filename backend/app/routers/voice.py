@@ -35,6 +35,11 @@ from app.services.voice.conversation_manager import (
     get_voice_session,
     reset_voice_session,
 )
+from app.services.voice.diagnostics import (
+    VoiceDiagnosticEvent,
+    list_voice_diagnostics,
+    record_voice_diagnostic,
+)
 from app.services.voice.language_processor import SUPPORTED_LANGUAGES
 from app.services.voice.local_engines import (
     get_voice_memory_status,
@@ -235,6 +240,104 @@ async def voice_transcribe(
         language=language,
     )
     return VoiceTranscribeResponse(**result)
+
+
+from pydantic import BaseModel, Field
+
+
+class VoiceDiagnosticIn(BaseModel):
+    elder_id: int = Field(..., ge=1)
+    language: str = Field(default="en", max_length=16)
+    reminder_id: Optional[str] = Field(default=None, max_length=64)
+    schedule_id: Optional[int] = Field(default=None, ge=1)
+    reminder_triggered: bool = False
+    reminder_triggered_at: Optional[str] = Field(default=None, max_length=64)
+    popup_displayed: bool = False
+    notification_permission: str = Field(default="default", max_length=32)
+    notification_attempted: bool = False
+    tts_provider: Optional[str] = Field(default=None, max_length=64)
+    tts_playback_started: bool = False
+    tts_error: Optional[str] = Field(default=None, max_length=128)
+    recording_started: bool = False
+    recording_started_at: Optional[str] = Field(default=None, max_length=64)
+    recording_ended_at: Optional[str] = Field(default=None, max_length=64)
+    recording_duration_ms: Optional[int] = Field(default=None, ge=0)
+    asr_provider: Optional[str] = Field(default=None, max_length=64)
+    detected_language: Optional[str] = Field(default=None, max_length=16)
+    transcription_duration_ms: Optional[int] = Field(default=None, ge=0)
+    transcript: Optional[str] = Field(default=None, max_length=500)
+    intent: Optional[str] = Field(default=None, max_length=64)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    conversation_state: Optional[str] = Field(default=None, max_length=64)
+    action_executed: bool = False
+    backend_action_result: Optional[str] = Field(default=None, max_length=256)
+    dashboard_synced: bool = False
+    response_language: Optional[str] = Field(default=None, max_length=16)
+    failure_stage: Optional[str] = Field(default=None, max_length=64)
+    details: Optional[str] = Field(default=None, max_length=500)
+
+
+@router.post("/diagnostics")
+def post_voice_diagnostic(
+    payload: VoiceDiagnosticIn,
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Record a structured voice/reminder diagnostic event (no raw audio or tokens)."""
+    elder = resolve_query_elder_access(
+        elder_id=payload.elder_id, user=user, db=db, settings=settings, device=device
+    )
+    return record_voice_diagnostic(
+        VoiceDiagnosticEvent(
+            elder_id=elder.id,
+            language=payload.language,
+            reminder_id=payload.reminder_id,
+            schedule_id=payload.schedule_id,
+            reminder_triggered=payload.reminder_triggered,
+            reminder_triggered_at=payload.reminder_triggered_at,
+            popup_displayed=payload.popup_displayed,
+            notification_permission=payload.notification_permission,
+            notification_attempted=payload.notification_attempted,
+            tts_provider=payload.tts_provider,
+            tts_playback_started=payload.tts_playback_started,
+            tts_error=payload.tts_error,
+            recording_started=payload.recording_started,
+            recording_started_at=payload.recording_started_at,
+            recording_ended_at=payload.recording_ended_at,
+            recording_duration_ms=payload.recording_duration_ms,
+            asr_provider=payload.asr_provider,
+            detected_language=payload.detected_language,
+            transcription_duration_ms=payload.transcription_duration_ms,
+            transcript=payload.transcript,
+            intent=payload.intent,
+            confidence=payload.confidence,
+            conversation_state=payload.conversation_state,
+            action_executed=payload.action_executed,
+            backend_action_result=payload.backend_action_result,
+            dashboard_synced=payload.dashboard_synced,
+            response_language=payload.response_language,
+            failure_stage=payload.failure_stage,
+            details=payload.details,
+        )
+    )
+
+
+@router.get("/diagnostics")
+def get_voice_diagnostics(
+    elder_id: Optional[int] = Query(default=None, ge=1),
+    limit: int = Query(default=50, ge=1, le=200),
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Return recent structured diagnostic events for the authorized elder."""
+    elder = resolve_query_elder_access(
+        elder_id=elder_id, user=user, db=db, settings=settings, device=device
+    )
+    return {"items": list_voice_diagnostics(elder_id=elder.id, limit=limit)}
 
 
 @router.post("/synthesize")

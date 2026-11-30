@@ -1,14 +1,21 @@
 import type { LanguageCode } from "./api-types";
+import { audioPlaybackManager } from "./voice/audioPlaybackManager";
+import { isSpeechRecognitionSupported, startSpeechRecognition } from "./voice/speechRecognition";
 
-const LANG_TO_BCP47: Record<LanguageCode, string> = {
-  te: "te-IN",
-  hi: "hi-IN",
-  ta: "ta-IN",
-  en: "en-IN",
-};
-
-let currentAudio: HTMLAudioElement | null = null;
 let sharedAudioCtx: AudioContext | null = null;
+
+export function hasSpeechRecognition(): boolean {
+  return isSpeechRecognitionSupported();
+}
+
+export async function captureSpeechTranscript(
+  language: LanguageCode,
+  _timeoutMs = 7000
+): Promise<string> {
+  const handle = startSpeechRecognition(language);
+  const res = await handle.promise;
+  return res.transcript;
+}
 
 export function unlockAudioContext(): void {
   if (typeof window === "undefined") return;
@@ -56,45 +63,19 @@ export function playReminderChime(): void {
 }
 
 export function stopSpeaking(): void {
-  if (currentAudio) {
-    currentAudio.pause();
-    currentAudio.currentTime = 0;
-    currentAudio = null;
-  }
-  if (typeof window !== "undefined" && "speechSynthesis" in window) {
-    window.speechSynthesis.cancel();
-  }
+  audioPlaybackManager.stop();
 }
 
 /**
- * Single playback queue: any new spoken line immediately replaces the previous one.
- * Falls back to browser speechSynthesis when backend TTS audio is missing or fails.
+ * Single playback queue delegated to centralized AudioPlaybackManager.
  */
 export async function speakLine(
   text: string,
-  audioSrc: string | null | undefined,
+  _audioSrc: string | null | undefined,
   lang: LanguageCode
 ): Promise<void> {
   if (typeof window === "undefined") return;
-  stopSpeaking();
-
-  if (audioSrc) {
-    try {
-      const audio = new Audio(audioSrc);
-      currentAudio = audio;
-      await audio.play();
-      return;
-    } catch {
-      currentAudio = null;
-    }
-  }
-
-  if ("speechSynthesis" in window && text.trim()) {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = LANG_TO_BCP47[lang] ?? "en-IN";
-    utterance.rate = 0.92;
-    window.speechSynthesis.speak(utterance);
-  }
+  await audioPlaybackManager.speak(text, lang, "normal");
 }
 
 export function getPreferredRecorderMimeType(): string {

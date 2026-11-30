@@ -46,8 +46,14 @@ def respond_checkin(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> CheckinRespondResponse:
-    """Confirm today's daily safety check-in as SAFE."""
+    """Record today's daily safety check-in (SAFE, NOT_SAFE, or NEED_HELP) and notify Adult."""
     elder = resolve_query_elder_access(
         elder_id=payload.elder_id, user=user, db=db, settings=settings, device=device
     )
-    return respond_to_checkin(db=db, elder=elder)
+    return respond_to_checkin(
+        db=db,
+        elder=elder,
+        action=payload.action,
+        response_method=payload.response_method,
+        original_transcript=payload.original_transcript,
+    )

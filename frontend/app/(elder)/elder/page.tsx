@@ -5,6 +5,9 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import {
   Check,
   Languages,
+  Link2,
+  LogOut,
+  Menu,
   Mic,
   MicOff,
   PhoneCall,
@@ -12,29 +15,34 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
+  Unlink,
+  X,
 } from "lucide-react";
 import { Countdown } from "@/components/elder/Countdown";
 import { MedicineCard } from "@/components/elder/MedicineCard";
+import { MicButton } from "@/components/elder/MicButton";
 import { SosButton } from "@/components/elder/SosButton";
 import { StateBanner } from "@/components/elder/StateBanner";
 import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { BigButton } from "@/components/ui/BigButton";
-import { speakActionFeedback } from "@/lib/voice/actionFeedback";
 import {
   cancelSos,
-  getElderCheckinStatus,
-  getElderDeviceMe,
-  getElderMedicines,
-  getElderSchedules,
-  reportMedicineDelivery,
-  respondElderCheckin,
-  respondElderMedicine,
+  fetchElderContacts,
+  fetchElderDeviceSession,
+  fetchElderMedicines,
+  logoutElderDevice,
+  interpretVoice,
+  pairElderDevice,
+  respondCheckin,
+  respondMedicine,
   triggerSos,
-  type BackendMedicineItem,
-  type BackendScheduleItem,
+  type ElderMedicineItem,
+  type VoicePromptContext,
 } from "@/lib/api";
+import type { Contact } from "@/lib/api-types";
 import {
-  playReminderChime,
+  captureSpeechTranscript,
+  hasSpeechRecognition,
   requestWakeLock,
   speakLine,
   startVoiceRecording,
@@ -42,7 +50,6 @@ import {
   unlockAudioContext,
   type RecorderHandle,
 } from "@/lib/audio";
-import { speakText } from "@/lib/voice/speechSynthesis";
 import { elderReducer, initialElderContext } from "@/lib/elderMachine";
 import { getMessages } from "@/lib/i18n";
 import { useElderStore } from "@/lib/store";
@@ -50,98 +57,71 @@ import { useIncidentStream } from "@/lib/useIncidentStream";
 
 export default function ElderMainPage() {
   const elderId = useElderStore((s) => s.elderId);
+  const elderName = useElderStore((s) => s.elderName);
   const language = useElderStore((s) => s.language);
+  const paired = useElderStore((s) => s.paired);
+  const deviceToken = useElderStore((s) => s.deviceToken);
   const audioUnlocked = useElderStore((s) => s.audioUnlocked);
   const micPermission = useElderStore((s) => s.micPermission);
   const demoMode = useElderStore((s) => s.demoMode);
-  const setDemoMode = useElderStore((s) => s.setDemoMode);
-  const elderDeviceToken = useElderStore((s) => s.elderDeviceToken);
-  const clearElderDeviceSession = useElderStore((s) => s.clearElderDeviceSession);
   const setElder = useElderStore((s) => s.setElder);
+  const unpair = useElderStore((s) => s.unpair);
   const unlockAudio = useElderStore((s) => s.unlockAudio);
   const setMicPermission = useElderStore((s) => s.setMicPermission);
+
+  const [pairCode, setPairCode] = useState("");
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [medicines, setMedicines] = useState<ElderMedicineItem[]>([]);
+  const [activeMedicineId, setActiveMedicineId] = useState<number | null>(null);
 
   const [ctx, dispatch] = useReducer(elderReducer, {
     ...initialElderContext,
     language,
   });
-  const t = getMessages(language);
-
-  const [realMedicines, setRealMedicines] = useState<BackendMedicineItem[]>([]);
-  const [realSchedules, setRealSchedules] = useState<BackendScheduleItem[]>([]);
-  const [checkinStatus, setCheckinStatus] = useState<string>("PENDING");
-  const [activeMedicineLogId, setActiveMedicineLogId] = useState<number | null>(null);
-  const [activeScheduledTime, setActiveScheduledTime] = useState<string | undefined>(undefined);
-  const [autoListenKey, setAutoListenKey] = useState(0);
-  const [notifDenied, setNotifDenied] = useState(false);
-  const promptedLogIdsRef = useRef<Set<number>>(new Set());
-  const promptedCheckinDateRef = useRef<string | null>(null);
-
-  function isScheduleTimeReached(hhmm: string): boolean {
-    const parts = hhmm.split(":");
-    if (parts.length !== 2) return false;
-    const h = Number(parts[0]);
-    const m = Number(parts[1]);
-    if (Number.isNaN(h) || Number.isNaN(m)) return false;
-    const now = new Date();
-    return now.getHours() > h || (now.getHours() === h && now.getMinutes() >= m);
-  }
-
-  function buildLocalizedMedicineReminder(medName: string): string {
-    switch (language) {
-      case "te":
-        return `నమస్కారం. మీ మందు వేసుకునే సమయం అయింది. మీ మందు ${medName}. మీరు మందు వేసుకున్నారా?`;
-      case "hi":
-        return `नमस्ते। आपकी दवा लेने का समय हो गया है। आपकी दवा ${medName} है। क्या आपने दवा ले ली है?`;
-      case "ta":
-        return `வணக்கம். உங்கள் மருந்தை எடுத்துக்கொள்ளும் நேரம் வந்துவிட்டது. உங்கள் மருந்து ${medName}. நீங்கள் மருந்தை எடுத்துக்கொண்டீர்களா?`;
-      default:
-        return `Hello. It is time for your scheduled medicine. Your medicine is ${medName}. Have you taken your medicine?`;
-    }
-  }
-
-  useEffect(() => {
-    if (!elderDeviceToken) return;
-    getElderDeviceMe()
-      .then((res) => {
-        setElder(String(res.elder.id), res.elder.display_name);
-      })
-      .catch(() => {
-        clearElderDeviceSession();
-      });
-  }, [elderDeviceToken, setElder, clearElderDeviceSession]);
-
-  const refreshElderScheduleData = async () => {
-    if ((!elderDeviceToken && !demoMode) || !elderId) {
-      return;
-    }
-    try {
-      const [meds, scheds, chk] = await Promise.all([
-        getElderMedicines(elderId).catch(() => ({ items: [] })),
-        getElderSchedules(elderId).catch(() => []),
-        getElderCheckinStatus(elderId).catch(() => ({ status: "PENDING" })),
-      ]);
-      setRealMedicines(meds.items);
-      setRealSchedules(scheds);
-      setCheckinStatus(chk.status);
-    } catch {
-      // Ignore offline/transient errors
-    }
-  };
-
-  useEffect(() => {
-    refreshElderScheduleData();
-    const timer = setInterval(refreshElderScheduleData, 3000);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [elderId, elderDeviceToken, demoMode, ctx.state, language]);
 
   const recorderRef = useRef<RecorderHandle | null>(null);
   const sosSentRef = useRef(false);
+  const t = getMessages(language);
 
   useEffect(() => {
     dispatch({ type: "SET_LANGUAGE", language });
   }, [language]);
+
+  // Restore permanent device pairing from HTTP-only cookie if local store is empty
+  useEffect(() => {
+    if (paired && elderId) return;
+    fetchElderDeviceSession()
+      .then((sess) => {
+        if (sess?.elder_id) {
+          setElder(String(sess.elder_id), sess.elder_name, sess.language, true);
+        }
+      })
+      .catch(() => {});
+  }, [paired, elderId, setElder]);
+
+  // Load priority emergency contacts and medicines once paired
+  useEffect(() => {
+    if (!paired || !elderId) return;
+    fetchElderContacts(elderId)
+      .then((rows) => {
+        if (Array.isArray(rows)) setContacts(rows);
+      })
+      .catch(() => {});
+    fetchElderMedicines(elderId)
+      .then((items) => {
+        setMedicines(items);
+        const pendingMed = items.find(
+          (m) => m.today_status === "PENDING" || m.active_log_id
+        );
+        if (pendingMed) {
+          setActiveMedicineId(pendingMed.id);
+        }
+      })
+      .catch(() => {});
+  }, [paired, elderId]);
 
   // Keep screen awake on the elder screen
   useEffect(() => {
@@ -194,6 +174,7 @@ export default function ElderMainPage() {
         .then((incident) => {
           const firstAlert =
             incident.events.find((e) => e.contact_name)?.contact_name ??
+            contacts[0]?.name ??
             "Family Contact";
           dispatch({
             type: "SOS_SENT",
@@ -202,18 +183,27 @@ export default function ElderMainPage() {
           });
           speakLine(`${t.helpSent}. ${t.alerted}: ${firstAlert}`, null, language);
         })
-        .catch(() => {
-          dispatch({ type: "SOS_FAILED", message: t.sosFailed });
+        .catch((err) => {
+          const reason = (err as Error)?.message;
+          const msg = reason ? `${t.sosFailed} (${reason})` : t.sosFailed;
+          dispatch({ type: "SOS_FAILED", message: msg });
           speakLine(t.sosFailed, null, language);
         });
     }
-  }, [ctx.state, ctx.countdown, elderId, language, t]);
+  }, [ctx.state, ctx.countdown, elderId, demoMode, contacts, language, t]);
 
-  // Live SSE stream (with polling fallback) while SOS is active
-  const { data: streamData } = useIncidentStream(
+  // Live SSE stream (with polling fallback) for SOS and medicine/check-in updates
+  const { data: streamData, lastEventAt } = useIncidentStream(
     elderId,
-    ctx.state === "sos_active" && Boolean(ctx.incidentId)
+    Boolean((paired || deviceToken || demoMode) && elderId)
   );
+
+  useEffect(() => {
+    if (!paired || !elderId || !lastEventAt) return;
+    fetchElderMedicines(elderId)
+      .then((items) => setMedicines(items))
+      .catch(() => {});
+  }, [paired, elderId, lastEventAt]);
 
   useEffect(() => {
     if (ctx.state !== "sos_active" || !ctx.incidentId || !streamData) return;
@@ -228,13 +218,7 @@ export default function ElderMainPage() {
   async function handleStartTap() {
     unlockAudioContext();
     unlockAudio();
-    if (
-      typeof Notification !== "undefined" &&
-      Notification.permission === "default"
-    ) {
-      Notification.requestPermission().catch(() => {});
-    }
-    await speakText(t.ready, language);
+    await speakLine(t.ready, null, language);
   }
 
   async function handleRequestMic() {
@@ -259,13 +243,51 @@ export default function ElderMainPage() {
     dispatch({ type: "TAP_MIC" });
 
     try {
-      const handle = await startVoiceRecording({ silenceMs: 1500, maxMs: 8000 });
-      recorderRef.current = handle;
-      const clip = await handle.result;
-      recorderRef.current = null;
+      let clipBlob = new Blob();
+      let clipMime = "audio/webm";
+      let transcript = "";
+
+      if (hasSpeechRecognition()) {
+        // Run SpeechRecognition alone on Android Chrome so MediaRecorder doesn't steal the mic
+        transcript = await captureSpeechTranscript(language, 7000);
+      } else {
+        const handle = await startVoiceRecording({ silenceMs: 1500, maxMs: 8000 });
+        recorderRef.current = handle;
+        const clip = await handle.result;
+        recorderRef.current = null;
+        clipBlob = clip.blob;
+        clipMime = clip.mimeType;
+      }
+
       dispatch({ type: "STOP_LISTENING" });
 
-      const result = { intent: "UNKNOWN" as const, reply_text: t.retry, reply_audio: null };
+      if (hasSpeechRecognition() && !transcript.trim()) {
+        dispatch({ type: "VOICE_RESULT", intent: "UNKNOWN", replyText: t.retry });
+        await speakLine(t.retry, null, language);
+        return;
+      }
+
+      const voiceCtx: VoicePromptContext =
+        ctx.state === "medicine_prompt"
+          ? "MEDICINE_PROMPT"
+          : ctx.state === "checkin_prompt"
+            ? "CHECKIN_PROMPT"
+            : ctx.state === "sos_countdown"
+              ? "SOS_CANCEL_WINDOW"
+              : "NONE";
+
+      const result = await interpretVoice(
+        clipBlob,
+        clipMime,
+        language,
+        transcript || "help",
+        voiceCtx
+      );
+      if (result.intent === "TAKEN" || result.intent === "LATER") {
+        respondMedicine(elderId, result.intent).catch(() => {});
+      } else if (result.intent === "SAFE") {
+        respondCheckin(elderId).catch(() => {});
+      }
       dispatch({
         type: "VOICE_RESULT",
         intent: result.intent,
@@ -274,7 +296,7 @@ export default function ElderMainPage() {
       await speakLine(result.reply_text, result.reply_audio, language);
     } catch {
       recorderRef.current = null;
-      dispatch({ type: "NETWORK_ERROR", message: t.retry });
+      dispatch({ type: "VOICE_RESULT", intent: "UNKNOWN", replyText: t.retry });
       await speakLine(t.retry, null, language);
     }
   }
@@ -282,16 +304,15 @@ export default function ElderMainPage() {
   function handleSosPress() {
     stopSpeaking();
     dispatch({ type: "TAP_SOS", countdownSeconds: demoMode ? 3 : 5 });
-    speakActionFeedback("sos", language);
   }
 
   async function handleCancelSos() {
     stopSpeaking();
     if (ctx.incidentId) {
-      await cancelSos(ctx.incidentId).catch(() => {});
+      cancelSos(ctx.incidentId).catch(() => {});
     }
     dispatch({ type: "CANCEL_SOS" });
-    await speakActionFeedback("cancel_sos", language);
+    await speakLine(t.ready, null, language);
   }
 
   function getBannerText(): string {
@@ -323,29 +344,66 @@ export default function ElderMainPage() {
     }
   }
 
-  // Gate: unpaired device outside explicit Demo Mode cannot access any elder profile
-  if (!elderDeviceToken && !demoMode) {
+  async function handlePairSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = pairCode.trim();
+    if (cleaned.length < 4) {
+      setPairError("Please enter the pairing code from your family.");
+      return;
+    }
+    setPairBusy(true);
+    setPairError(null);
+    try {
+      const res = await pairElderDevice(cleaned);
+      setElder(
+        res.elder.id,
+        res.elder.name,
+        res.elder.language,
+        true,
+        res.access_token
+      );
+    } catch (err) {
+      setPairError((err as Error).message);
+    } finally {
+      setPairBusy(false);
+    }
+  }
+
+  // Screen 0: Unique pairing code gate (no login required for elder)
+  // Also re-prompts if an older paired session lacks a deviceToken for non-demo elders
+  if (!paired || (!deviceToken && elderId !== "1")) {
     return (
       <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
         <h1 className="text-[var(--font-elder-title)] font-extrabold">
           {t.appName}
         </h1>
         <p className="text-[var(--font-elder-body)]">
-          This phone is not paired with an elder profile yet. Please pair it using your family&apos;s QR code or pairing code.
+          Enter the unique pairing code from your family&apos;s setup screen.
         </p>
-        <Link
-          href="/elder/pair"
-          className="flex min-h-[72px] items-center justify-center gap-3 rounded-2xl bg-[var(--color-primary)] px-6 py-4 text-[var(--font-elder-body)] font-bold text-white"
-        >
-          Pair Elder Device
-        </Link>
-        <button
-          type="button"
-          onClick={() => setDemoMode(true)}
-          className="flex min-h-[64px] items-center justify-center rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-3 text-base font-bold"
-        >
-          Enable Demo Mode
-        </button>
+
+        <form onSubmit={handlePairSubmit} className="flex flex-col gap-5">
+          <input
+            type="text"
+            value={pairCode}
+            onChange={(e) => setPairCode(e.target.value)}
+            placeholder="DEMO-PAIR-1001"
+            className="min-h-[76px] w-full rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-5 text-center font-mono text-3xl font-extrabold tracking-wider"
+          />
+
+          {pairError && (
+            <p className="rounded-xl bg-[var(--color-warn-bg)] p-4 text-2xl font-bold text-[var(--color-warn)]">
+              {pairError}
+            </p>
+          )}
+
+          <BigButton
+            type="submit"
+            icon={<Link2 className="h-9 w-9" />}
+            label={pairBusy ? "Connecting..." : "Connect Phone"}
+            variant="primary"
+            disabled={pairBusy}
+          />
+        </form>
       </main>
     );
   }
@@ -354,6 +412,9 @@ export default function ElderMainPage() {
   if (!audioUnlocked) {
     return (
       <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
+        <p className="text-2xl font-bold text-[var(--color-primary)]">
+          {elderName}
+        </p>
         <h1 className="text-[var(--font-elder-title)] font-extrabold">
           {t.appName}
         </h1>
@@ -404,17 +465,67 @@ export default function ElderMainPage() {
     <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-between gap-5 p-5">
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xl font-bold text-[var(--color-text-muted)]">
-            {t.appName}
-          </span>
-          <Link
-            href="/elder/language"
-            className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2 text-lg font-bold"
-          >
-            <Languages className="h-5 w-5" aria-hidden="true" />
-            <span>{language.toUpperCase()}</span>
-          </Link>
+          <div className="flex flex-col">
+            <span className="text-2xl font-extrabold text-[var(--color-text)]">
+              {elderName}
+            </span>
+            <span className="text-sm font-semibold text-[var(--color-text-muted)]">
+              {t.appName}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/elder/language"
+              className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-lg font-bold"
+            >
+              <Languages className="h-5 w-5" aria-hidden="true" />
+              <span>{language.toUpperCase()}</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-lg font-bold"
+            >
+              {menuOpen ? (
+                <X className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              )}
+              <span>Menu</span>
+            </button>
+          </div>
         </div>
+
+        {menuOpen && (
+          <nav
+            aria-label="Elder Menu"
+            className="flex flex-col gap-3 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+          >
+            <p className="text-xl font-extrabold">
+              Elder: {elderName}
+            </p>
+            <Link
+              href="/elder/language"
+              onClick={() => setMenuOpen(false)}
+              className="flex min-h-[56px] items-center gap-3 rounded-xl border-2 border-[var(--color-border)] px-4 text-xl font-bold"
+            >
+              <Languages className="h-6 w-6" aria-hidden="true" />
+              <span>{t.chooseLanguage}</span>
+            </Link>
+            <button
+              type="button"
+              onClick={async () => {
+                setMenuOpen(false);
+                await logoutElderDevice().catch(() => {});
+                unpair();
+              }}
+              className="flex min-h-[56px] items-center gap-3 rounded-xl border-2 border-[var(--color-danger)] px-4 text-xl font-bold text-[var(--color-danger)]"
+            >
+              <LogOut className="h-6 w-6" aria-hidden="true" />
+              <span>Logout</span>
+            </button>
+          </nav>
+        )}
 
         <StateBanner state={ctx.state} text={getBannerText()} />
       </div>
@@ -430,6 +541,15 @@ export default function ElderMainPage() {
 
       {ctx.state === "sos_active" && (
         <div className="flex flex-col gap-4">
+          {contacts[0]?.phone && (
+            <a
+              href={`tel:${contacts[0].phone}`}
+              className="flex min-h-[88px] w-full items-center justify-center gap-4 rounded-2xl bg-[var(--color-primary)] px-6 py-5 text-[var(--font-elder-body)] font-extrabold text-white"
+            >
+              <PhoneCall className="h-9 w-9 shrink-0" aria-hidden="true" />
+              <span>{contacts[0].name}</span>
+            </a>
+          )}
           <BigButton
             icon={<RotateCcw className="h-8 w-8" />}
             label={t.cancel}
@@ -466,58 +586,33 @@ export default function ElderMainPage() {
         </div>
       )}
 
-      {notifDenied && (
-        <p className="rounded-xl bg-[var(--color-warn-bg)] p-3 text-sm font-bold text-[var(--color-warn)]">
-          Browser notifications are blocked. In-app visual and voice reminders will still appear while this page is open.
-        </p>
-      )}
-
       {ctx.state === "medicine_prompt" && (
-        <div className="flex flex-col gap-4">
-          <MedicineCard
-            question={t.medicineQuestion}
-            label={ctx.scheduleLabel ?? ""}
-            scheduledTime={activeScheduledTime}
-            takenText={t.taken}
-            laterText={t.later}
-            onSpeak={() => {
-              const spokenPrompt = buildLocalizedMedicineReminder(ctx.scheduleLabel ?? "");
-              speakText(spokenPrompt, language).then(() => {
-                setAutoListenKey((k) => k + 1);
-              });
-            }}
-            onHelp={handleSosPress}
-            onTaken={async () => {
-              if (activeMedicineLogId != null) {
-                await respondElderMedicine(activeMedicineLogId, "TAKEN", "touch").catch(() => {});
-                setActiveMedicineLogId(null);
-              }
-              dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-              await speakText(t.confirmed, language);
-              refreshElderScheduleData();
-            }}
-            onLater={async () => {
-              if (activeMedicineLogId != null) {
-                await respondElderMedicine(activeMedicineLogId, "LATER", "touch").catch(() => {});
-                setActiveMedicineLogId(null);
-              }
-              dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-              await speakText(t.confirmed, language);
-              refreshElderScheduleData();
-            }}
-          />
-          <VoiceAssistant
-            elderNumericId={Number(elderId.replace(/\D/g, "") || "1")}
-            autoListenKey={autoListenKey}
-            onActionCompleted={(res) => {
-              if (res.intent === "TAKEN" || res.intent === "LATER" || res.intent === "SAFE") {
-                setActiveMedicineLogId(null);
-                dispatch({ type: "CONFIRM_ACTION", replyText: res.reply_text });
-              }
-              refreshElderScheduleData();
-            }}
-          />
-        </div>
+        <MedicineCard
+          question={t.medicineQuestion}
+          label={ctx.scheduleLabel ?? ""}
+          takenText={t.taken}
+          laterText={t.later}
+          onTaken={() => {
+            respondMedicine(
+              elderId,
+              "TAKEN",
+              ctx.scheduleId,
+              activeMedicineId
+            ).catch(() => {});
+            dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+            speakLine(t.confirmed, null, language);
+          }}
+          onLater={() => {
+            respondMedicine(
+              elderId,
+              "LATER",
+              ctx.scheduleId,
+              activeMedicineId
+            ).catch(() => {});
+            dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
+            speakLine(t.confirmed, null, language);
+          }}
+        />
       )}
 
       {ctx.state === "checkin_prompt" && (
@@ -526,6 +621,7 @@ export default function ElderMainPage() {
           label={t.safe}
           variant="safe"
           onClick={() => {
+            respondCheckin(elderId).catch(() => {});
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
             speakLine(t.confirmed, null, language);
           }}
@@ -538,89 +634,31 @@ export default function ElderMainPage() {
         ctx.state === "retry" ||
         ctx.state === "confirmed") && (
         <div className="flex flex-col gap-4">
+          <SosButton label={t.sos} onPress={handleSosPress} />
+
           <VoiceAssistant
             elderNumericId={Number(elderId.replace(/\D/g, "") || "1")}
             onActionCompleted={(res) => {
               if (res.intent === "TAKEN" || res.intent === "LATER" || res.intent === "SAFE") {
-                setActiveMedicineLogId(null);
                 dispatch({ type: "CONFIRM_ACTION", replyText: res.reply_text });
               } else if (res.intent === "CANCEL") {
                 dispatch({ type: "CANCEL_SOS" });
               }
-              refreshElderScheduleData();
             }}
           />
-
-          <SosButton label={t.sos} onPress={handleSosPress} />
-
-          {/* Real Scheduled Medicines & Daily Check-in */}
-          {(realMedicines.length > 0 || realSchedules.length > 0) && (
-            <section className="flex flex-col gap-2 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-              <h2 className="text-lg font-extrabold">{t.medicineQuestion}</h2>
-              {realSchedules.map((s) => {
-                const med = s.medicine_id
-                  ? realMedicines.find((m) => m.id === s.medicine_id)
-                  : undefined;
-                const rowStatus =
-                  s.kind === "MEDICINE"
-                    ? (s.today_status ?? "PENDING")
-                    : (s.today_status ?? checkinStatus);
-                const rowLogId = s.active_log_id ?? undefined;
-                return (
-                  <div
-                    key={s.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] px-3 py-2"
-                  >
-                    <div>
-                      <p className="font-bold">
-                        {s.kind === "MEDICINE" ? (s.medicine_name ?? med?.name ?? "Medicine") : "Daily Safety Check-in"}
-                      </p>
-                      <p className="text-sm text-[var(--color-text-muted)]">
-                        {s.scheduled_time} · {rowStatus}
-                      </p>
-                    </div>
-                    {s.kind === "MEDICINE" && rowLogId != null && rowStatus === "PENDING" && (
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await respondElderMedicine(rowLogId, "TAKEN", "touch");
-                            await speakLine(t.confirmed, null, language);
-                            refreshElderScheduleData();
-                          }}
-                          className="rounded-xl bg-[var(--color-safe)] px-3 py-1.5 text-sm font-bold text-white"
-                        >
-                          {t.taken}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await respondElderMedicine(rowLogId, "LATER", "touch");
-                            await speakLine(t.confirmed, null, language);
-                            refreshElderScheduleData();
-                          }}
-                          className="rounded-xl border border-[var(--color-border)] px-3 py-1.5 text-sm font-bold"
-                        >
-                          {t.later}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </section>
-          )}
 
           <div className="grid grid-cols-2 gap-3">
             <BigButton
               icon={<ShieldCheck className="h-7 w-7" />}
               label={t.safe}
               variant="safe"
-              onClick={async () => {
-                await respondElderCheckin(elderId).catch(() => {});
-                dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
-                await speakActionFeedback("safe", language);
-                refreshElderScheduleData();
+              onClick={() => {
+                dispatch({
+                  type: "SHOW_CHECKIN",
+                  scheduleId: "sched-2",
+                  label: t.checkinQuestion,
+                });
+                speakLine(t.checkinQuestion, null, language);
               }}
             />
             <BigButton
@@ -628,13 +666,21 @@ export default function ElderMainPage() {
               label={t.testMedicine}
               variant="neutral"
               onClick={() => {
-                const firstMed = realMedicines[0];
+                const targetMed =
+                  medicines.find((m) => m.active_log_id) ?? medicines[0];
+                setActiveMedicineId(targetMed?.id ?? null);
                 dispatch({
                   type: "SHOW_MEDICINE",
-                  scheduleId: String(firstMed?.id ?? "sched-1"),
-                  label: firstMed?.name ?? "Morning Tablet",
+                  scheduleId: String(targetMed?.active_log_id ?? ""),
+                  label: targetMed?.name ?? "Medicine Reminder",
                 });
-                speakActionFeedback("medicine_check", language);
+                speakLine(
+                  targetMed?.name
+                    ? `${t.medicineQuestion} ${targetMed.name}`
+                    : t.medicineQuestion,
+                  null,
+                  language
+                );
               }}
             />
           </div>

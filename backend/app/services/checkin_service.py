@@ -16,6 +16,7 @@ from app.core.time import (
     utcnow,
 )
 from app.models import (
+    AdultNotification,
     CheckinStatus,
     DailyCheckin,
     ElderProfile,
@@ -24,7 +25,7 @@ from app.models import (
     User,
 )
 from app.schemas.checkin import CheckinRespondResponse, CheckinStatusResponse
-from app.services import events
+from app.services import adult_notification_service, events
 from app.services.elder_service import authorize_elder_access
 from app.services.notification import DemoNotificationAdapter
 
@@ -60,6 +61,18 @@ def get_today_checkin_status(
     )
     if checkin is not None:
         status_str = checkin.status.value
+        help_req = False
+        if checkin.status == CheckinStatus.UNCONFIRMED:
+            help_req = (
+                db.query(AdultNotification)
+                .filter(
+                    AdultNotification.elder_id == elder.id,
+                    AdultNotification.event_type == "ELDER_HELP_REQUESTED",
+                    AdultNotification.created_at >= day_start_utc,
+                )
+                .first()
+                is not None
+            )
         return CheckinStatusResponse(
             id=checkin.id,
             elder_id=elder.id,
@@ -69,6 +82,7 @@ def get_today_checkin_status(
             responded_at=checkin.responded_at,
             reminder_count=checkin.reminder_count,
             next_reminder_at=checkin.next_reminder_at,
+            help_requested=help_req,
         )
 
     schedule = (
@@ -102,13 +116,21 @@ def get_today_checkin_status(
     )
 
 
-def _to_respond_schema(checkin: DailyCheckin, fallback_ts: datetime) -> CheckinRespondResponse:
+def _to_respond_schema(
+    checkin: DailyCheckin,
+    fallback_ts: datetime,
+    *,
+    help_requested: bool = False,
+    notification_created: bool = False,
+) -> CheckinRespondResponse:
     return CheckinRespondResponse(
         checkin_id=checkin.id,
         elder_id=checkin.elder_id,
         status=checkin.status,
         status_label=CHECKIN_STATUS_LABELS[checkin.status.value],
         responded_at=checkin.responded_at or fallback_ts,
+        help_requested=help_requested,
+        notification_created=notification_created,
     )
 
 
@@ -169,12 +191,95 @@ def _mark_checkin_safe(
     return _to_respond_schema(checkin, current_time)
 
 
+def _emit_checkin_notification(
+    *,
+    db: Session,
+    elder: ElderProfile,
+    checkin: DailyCheckin,
+    action: str,
+    original_transcript: Optional[str],
+    current_time: datetime,
+) -> bool:
+    """Emit deduplicated Adult notification for a check-in response."""
+    if action == "SAFE":
+        adult_notification_service.emit_adult_notification(
+            db=db,
+            elder=elder,
+            event_type="CHECKIN_CONFIRMED",
+            original_transcript=original_transcript or "SAFE",
+            detected_intent="SAFE",
+            dedupe_key=f"checkin-safe-{checkin.id}",
+        )
+        return True
+    adult_notification_service.emit_adult_notification(
+        db=db,
+        elder=elder,
+        event_type="ELDER_HELP_REQUESTED",
+        original_transcript=original_transcript or action,
+        detected_intent=action,
+        dedupe_key=f"checkin-help-{checkin.id}-{int(current_time.timestamp() // 60)}",
+    )
+    return True
+
+
+def _mark_checkin_negative(
+    db: Session,
+    elder: ElderProfile,
+    checkin: DailyCheckin,
+    action: str,
+    original_transcript: Optional[str],
+    current_time: datetime,
+) -> CheckinRespondResponse:
+    """Record NOT_SAFE or NEED_HELP on today's check-in and notify Adult."""
+    db.query(DailyCheckin).filter(DailyCheckin.id == checkin.id).update(
+        {
+            "status": CheckinStatus.UNCONFIRMED,
+            "responded_at": current_time,
+            "next_reminder_at": None,
+        },
+        synchronize_session=False,
+    )
+    db.commit()
+    db.expire(checkin)
+    db.refresh(checkin)
+    notif_ok = _emit_checkin_notification(
+        db=db,
+        elder=elder,
+        checkin=checkin,
+        action=action,
+        original_transcript=original_transcript,
+        current_time=current_time,
+    )
+    events.publish(
+        checkin.elder_id,
+        "checkin_update",
+        {
+            "event": action.lower(),
+            "checkin_id": checkin.id,
+            "status": CheckinStatus.UNCONFIRMED.value,
+            "help_requested": True,
+            "responded_at": format_utc_iso(checkin.responded_at or current_time),
+        },
+    )
+    return _to_respond_schema(
+        checkin,
+        current_time,
+        help_requested=True,
+        notification_created=notif_ok,
+    )
+
+
 def respond_to_checkin(
     db: Session,
     elder: ElderProfile,
     now: Optional[datetime] = None,
+    action: str = "SAFE",
+    response_method: str = "manual",
+    original_transcript: Optional[str] = None,
 ) -> CheckinRespondResponse:
-    """Confirm today's safety check-in as SAFE (or create today's SAFE record if answered early)."""
+    """Record today's safety check-in (SAFE, NOT_SAFE, or NEED_HELP) and emit Adult notification."""
+    _ = response_method
+    normalized_action = action.upper() if action else "SAFE"
     current_time = ensure_utc(now) if now is not None else utcnow()
     local_today, day_start_utc, day_end_utc = get_elder_today_window_utc(
         elder.timezone, now_utc=current_time
@@ -191,7 +296,26 @@ def respond_to_checkin(
         .first()
     )
     if checkin is not None:
-        return _mark_checkin_safe(db=db, checkin=checkin, current_time=current_time)
+        if normalized_action in ("NOT_SAFE", "NEED_HELP"):
+            return _mark_checkin_negative(
+                db=db,
+                elder=elder,
+                checkin=checkin,
+                action=normalized_action,
+                original_transcript=original_transcript,
+                current_time=current_time,
+            )
+        resp = _mark_checkin_safe(db=db, checkin=checkin, current_time=current_time)
+        notif_ok = _emit_checkin_notification(
+            db=db,
+            elder=elder,
+            checkin=checkin,
+            action="SAFE",
+            original_transcript=original_transcript,
+            current_time=current_time,
+        )
+        resp.notification_created = notif_ok
+        return resp
 
     schedule = (
         db.query(Schedule)
@@ -209,10 +333,15 @@ def respond_to_checkin(
         else current_time
     )
 
+    target_status = (
+        CheckinStatus.UNCONFIRMED
+        if normalized_action in ("NOT_SAFE", "NEED_HELP")
+        else CheckinStatus.SAFE
+    )
     new_checkin = DailyCheckin(
         elder_id=elder.id,
         scheduled_for=slot_utc,
-        status=CheckinStatus.SAFE,
+        status=target_status,
         responded_at=current_time,
         reminder_count=0,
         next_reminder_at=None,
@@ -233,20 +362,52 @@ def respond_to_checkin(
         )
         if existing is None:
             raise
-        return _mark_checkin_safe(db=db, checkin=existing, current_time=current_time)
+        if normalized_action in ("NOT_SAFE", "NEED_HELP"):
+            return _mark_checkin_negative(
+                db=db,
+                elder=elder,
+                checkin=existing,
+                action=normalized_action,
+                original_transcript=original_transcript,
+                current_time=current_time,
+            )
+        resp = _mark_checkin_safe(db=db, checkin=existing, current_time=current_time)
+        resp.notification_created = _emit_checkin_notification(
+            db=db,
+            elder=elder,
+            checkin=existing,
+            action="SAFE",
+            original_transcript=original_transcript,
+            current_time=current_time,
+        )
+        return resp
 
     db.refresh(new_checkin)
+    notif_ok = _emit_checkin_notification(
+        db=db,
+        elder=elder,
+        checkin=new_checkin,
+        action=normalized_action,
+        original_transcript=original_transcript,
+        current_time=current_time,
+    )
     events.publish(
         elder.id,
         "checkin_update",
         {
-            "event": "safe",
+            "event": "safe" if target_status == CheckinStatus.SAFE else normalized_action.lower(),
             "checkin_id": new_checkin.id,
-            "status": CheckinStatus.SAFE.value,
+            "status": target_status.value,
+            "help_requested": target_status == CheckinStatus.UNCONFIRMED,
             "responded_at": format_utc_iso(current_time),
         },
     )
-    return _to_respond_schema(new_checkin, current_time)
+    return _to_respond_schema(
+        new_checkin,
+        current_time,
+        help_requested=target_status == CheckinStatus.UNCONFIRMED,
+        notification_created=notif_ok,
+    )
 
 
 def respond_to_checkin_by_id(

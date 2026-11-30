@@ -7,11 +7,15 @@ import {
   cancelVoiceAction,
   confirmVoiceAction,
   getVoiceProviders,
+  postVoiceDiagnostic,
   sendVoiceCommand,
   transcribeVoiceAudio,
   type VoiceCommandResponse,
 } from "@/lib/api";
+import { startElderlyAudioRecording } from "@/lib/voice/audioRecorder";
+import { audioPlaybackManager } from "@/lib/voice/audioPlaybackManager";
 import { getLocaleForLanguage } from "@/lib/voice/languageManager";
+import { buildNoSpeechRetrySpeech } from "@/lib/voice/reminderPrompts";
 import {
   isSpeechRecognitionSupported,
   startSpeechRecognition,
@@ -34,12 +38,18 @@ import { VoiceStatus } from "./VoiceStatus";
 interface VoiceAssistantProps {
   elderNumericId?: number;
   autoListenKey?: number;
+  activeMedicineLogId?: number;
+  activeScheduleId?: number;
+  activeQuestion?: string;
   onActionCompleted?: (res: VoiceCommandResponse) => void;
 }
 
 export function VoiceAssistant({
   elderNumericId,
   autoListenKey = 0,
+  activeMedicineLogId,
+  activeScheduleId,
+  activeQuestion,
   onActionCompleted,
 }: VoiceAssistantProps) {
   const router = useRouter();
@@ -53,7 +63,11 @@ export function VoiceAssistant({
   const [localTtsAvailable, setLocalTtsAvailable] = useState<boolean>(false);
   const [voiceWarning, setVoiceWarning] = useState<string | null>(null);
   const [allowVoiceFallback, setAllowVoiceFallback] = useState<boolean>(false);
+  const [countdownSec, setCountdownSec] = useState<number | null>(null);
+  const [recordedSec, setRecordedSec] = useState<number>(0);
   const handleRef = useRef<RecognitionHandle | null>(null);
+  const autoRetryCountRef = useRef<number>(0);
+  const requestSeqRef = useRef<number>(0);
 
   useEffect(() => {
     const browserAsr = isSpeechRecognitionSupported();
@@ -98,23 +112,36 @@ export function VoiceAssistant({
   }, [language, localTtsAvailable]);
 
   useEffect(() => {
+    return () => {
+      handleRef.current?.stop();
+    };
+  }, []);
+
+  useEffect(() => {
     if (autoListenKey <= 0 || !speechSupported) return;
     if (session.state === "listening" || handleRef.current) return;
-    handleMicToggle();
+    autoRetryCountRef.current = 0;
+    const delayTimer = setTimeout(() => {
+      handleMicToggle(true);
+    }, 1000);
+    return () => clearTimeout(delayTimer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoListenKey]);
 
-  async function applyBackendResponse(res: VoiceCommandResponse) {
+  async function applyBackendResponse(res: VoiceCommandResponse, transcriptForDiag?: string) {
     if (res.language && res.language !== language) {
       setLanguage(res.language);
     }
 
+    const needsClarification = res.intent === "UNKNOWN" || res.intent === "AMBIGUOUS";
     const nextState =
       res.state === "SOS_ACTIVE"
         ? "sos_active"
         : res.requires_confirmation
           ? "confirmation_required"
-          : "speaking";
+          : needsClarification
+            ? "needs_clarification"
+            : "speaking";
 
     setSession((prev) => ({
       ...prev,
@@ -122,10 +149,12 @@ export function VoiceAssistant({
       lastReply: res.reply_text,
       pendingAction: res.pending_action ?? null,
       speechRate: res.speech_rate,
-      errorMessage: null,
+      errorMessage: needsClarification ? "I heard you, but I need clarification." : null,
     }));
 
-    onActionCompleted?.(res);
+    if (!needsClarification) {
+      onActionCompleted?.(res);
+    }
 
     const ttsRes = await speakText(
       res.reply_text,
@@ -137,6 +166,34 @@ export function VoiceAssistant({
       setVoiceWarning(
         `No native voice installed for ${res.language || language}. Text response is shown below.`
       );
+    }
+
+    if (elderNumericId) {
+      const actionResultSummary = res.action_result ? JSON.stringify(res.action_result) : undefined;
+      const synced = Boolean(
+        res.action_result &&
+          ("medicine_log_id" in res.action_result ||
+            "checkin_id" in res.action_result ||
+            "incident_id" in res.action_result)
+      );
+      postVoiceDiagnostic({
+        elder_id: elderNumericId,
+        language,
+        schedule_id: activeScheduleId,
+        tts_provider: ttsRes.provider ?? ttsRes.voiceName,
+        tts_playback_started: Boolean(ttsRes.delivered),
+        tts_error: ttsRes.delivered ? undefined : ttsRes.reason,
+        recording_started: true,
+        transcript: transcriptForDiag,
+        intent: res.intent,
+        confidence: res.confidence,
+        conversation_state: res.state,
+        action_executed: !needsClarification && !res.requires_confirmation,
+        backend_action_result: actionResultSummary,
+        dashboard_synced: synced,
+        response_language: res.language || language,
+        failure_stage: needsClarification ? "intent_engine" : undefined,
+      });
     }
 
     setSession((prev) => ({
@@ -151,19 +208,45 @@ export function VoiceAssistant({
 
     if (res.navigation_target) {
       router.push(res.navigation_target);
-    }
-  }
-
-  async function handleMicToggle() {
-    if (session.state === "listening") {
-      handleRef.current?.stop();
       return;
     }
 
+    // Continuous human-like voice turn: auto-listen again if assistant asked a follow-up or clarification
+    const shouldContinueTurn =
+      speechSupported &&
+      (res.requires_confirmation || needsClarification || res.intent === "MEDICINE_STATUS");
+    if (shouldContinueTurn) {
+      setTimeout(() => {
+        if (!handleRef.current) {
+          handleMicToggle(true);
+        }
+      }, 1000);
+    }
+  }
+
+  async function handleMicToggle(isAutoTriggered = false) {
+    if (audioPlaybackManager.isSpeaking()) {
+      return;
+    }
+    if (
+      session.state === "listening" ||
+      session.state === "detecting_speech" ||
+      session.state === "still_listening"
+    ) {
+      handleRef.current?.stop();
+      return;
+    }
+    if (!isAutoTriggered) {
+      autoRetryCountRef.current = 0;
+    }
+
+    const reqSeq = ++requestSeqRef.current;
     stopSpeech();
+    setCountdownSec(null);
+    setRecordedSec(0);
     setSession((prev) => ({
       ...prev,
-      state: "listening",
+      state: "initializing_mic",
       errorMessage: null,
     }));
 
@@ -173,58 +256,65 @@ export function VoiceAssistant({
       Boolean(navigator.mediaDevices?.getUserMedia) &&
       typeof MediaRecorder !== "undefined";
 
+    let asrProviderUsed: string | undefined;
+    let detectedLangUsed: string | undefined;
+    let asrDurationMs: number | undefined;
+    let recStartedAt: string | undefined;
+    let recEndedAt: string | undefined;
+    let recDurationMs: number | undefined;
+
     const rec: RecognitionHandle = useLocalRecording
       ? (() => {
-          let recorder: MediaRecorder | null = null;
-          let stream: MediaStream | null = null;
-          let stopped = false;
-          let autoStopTimer: ReturnType<typeof setTimeout> | null = null;
-          const stopFn = () => {
-            if (stopped) return;
-            stopped = true;
-            if (autoStopTimer) clearTimeout(autoStopTimer);
-            if (recorder && recorder.state !== "inactive") {
-              recorder.stop();
+          const recording = startElderlyAudioRecording({
+            onRecordingStarted: () => {
+              recStartedAt = new Date().toISOString();
+            },
+            onCountdownTick: (sec) => setCountdownSec(sec),
+            onDurationTick: (ms) => setRecordedSec(Math.floor(ms / 1000)),
+            onPhaseChange: (phase) => {
+              if (requestSeqRef.current !== reqSeq) return;
+              const uiState =
+                phase === "initializing"
+                  ? "initializing_mic"
+                  : phase === "detecting_speech"
+                    ? "detecting_speech"
+                    : phase === "still_listening"
+                      ? "still_listening"
+                      : phase === "processing"
+                        ? "transcribing"
+                        : "listening";
+              setSession((prev) => ({ ...prev, state: uiState }));
+            },
+          });
+          const promise = (async () => {
+            const recorded = await recording.promise;
+            recEndedAt = new Date().toISOString();
+            recDurationMs = recorded.durationMs;
+            setCountdownSec(null);
+            setSession((prev) => ({ ...prev, state: "transcribing" }));
+            let tr;
+            try {
+              tr = await transcribeVoiceAudio(recorded.blob, language, elderNumericId);
+            } catch (networkErr) {
+              const err = new Error(
+                networkErr instanceof Error
+                  ? `Network or server error: ${networkErr.message}`
+                  : "Network error while transcribing."
+              );
+              (err as Error & { code?: string }).code = "network_error";
+              throw err;
             }
-          };
-          const promise = new Promise<{ transcript: string; confidence: number }>(
-            async (resolve, reject) => {
-              try {
-                stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                const chunks: BlobPart[] = [];
-                recorder = new MediaRecorder(stream);
-                recorder.ondataavailable = (ev) => {
-                  if (ev.data.size > 0) chunks.push(ev.data);
-                };
-                recorder.onstop = async () => {
-                  stream?.getTracks().forEach((tr) => tr.stop());
-                  try {
-                    const blob = new Blob(chunks, {
-                      type: recorder?.mimeType || "audio/webm",
-                    });
-                    const tr = await transcribeVoiceAudio(
-                      blob,
-                      language,
-                      elderNumericId
-                    );
-                    if (!tr.text.trim()) {
-                      reject(new Error("Could not hear speech. Please try again."));
-                      return;
-                    }
-                    resolve({ transcript: tr.text, confidence: 0.9 });
-                  } catch (e) {
-                    reject(e);
-                  }
-                };
-                recorder.start();
-                autoStopTimer = setTimeout(stopFn, 5000);
-              } catch (e) {
-                stream?.getTracks().forEach((tr) => tr.stop());
-                reject(e);
-              }
+            asrProviderUsed = tr.provider;
+            detectedLangUsed = tr.detected_language;
+            asrDurationMs = tr.processing_time_ms;
+            if (!tr.text.trim()) {
+              const err = new Error("No speech was detected.");
+              (err as Error & { code?: string }).code = "no_speech";
+              throw err;
             }
-          );
-          return { stop: stopFn, promise };
+            return { transcript: tr.text, confidence: 0.9 };
+          })();
+          return { stop: recording.stop, promise };
         })()
       : startSpeechRecognition(language);
 
@@ -232,28 +322,100 @@ export function VoiceAssistant({
 
     try {
       const { transcript, confidence } = await rec.promise;
+      if (requestSeqRef.current !== reqSeq) return;
       handleRef.current = null;
+      setCountdownSec(null);
 
       setSession((prev) => ({
         ...prev,
-        state: "processing",
+        state: "understanding",
         lastTranscript: transcript,
       }));
 
-      const res = await sendVoiceCommand({
-        transcript,
-        locale: getLocaleForLanguage(language),
-        confidence,
-        elder_id: elderNumericId,
-      });
+      const requestId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-      await applyBackendResponse(res);
+      let res: VoiceCommandResponse;
+      try {
+        res = await sendVoiceCommand({
+          transcript,
+          locale: getLocaleForLanguage(language),
+          confidence,
+          elder_id: elderNumericId,
+          active_medicine_log_id: activeMedicineLogId,
+          active_question: activeQuestion,
+          client_request_id: requestId,
+        });
+      } catch (cmdErr) {
+        const cmdMsg = cmdErr instanceof Error ? cmdErr.message : "Could not complete that request.";
+        setSession((prev) => ({
+          ...prev,
+          state: "action_failed",
+          lastTranscript: transcript,
+          errorMessage: cmdMsg,
+        }));
+        return;
+      }
+
+      if (elderNumericId && asrProviderUsed) {
+        postVoiceDiagnostic({
+          elder_id: elderNumericId,
+          language,
+          schedule_id: activeScheduleId,
+          recording_started: true,
+          recording_started_at: recStartedAt,
+          recording_ended_at: recEndedAt,
+          recording_duration_ms: recDurationMs,
+          asr_provider: asrProviderUsed,
+          detected_language: detectedLangUsed,
+          transcription_duration_ms: asrDurationMs,
+          transcript,
+          intent: res.intent,
+          confidence: res.confidence,
+          conversation_state: res.state,
+          response_language: res.language,
+        });
+      }
+
+      await applyBackendResponse(res, transcript);
     } catch (err) {
       handleRef.current = null;
+      setCountdownSec(null);
+      const code = (err as Error & { code?: string })?.code;
       const msg = err instanceof Error ? err.message : "Voice command failed.";
+
+      if (code === "no_speech" && autoRetryCountRef.current < 2) {
+        autoRetryCountRef.current += 1;
+        setSession((prev) => ({
+          ...prev,
+          state: "speaking",
+          errorMessage: msg,
+        }));
+        await speakText(buildNoSpeechRetrySpeech(language), language, session.speechRate, {
+          allowFallback: allowVoiceFallback,
+        });
+        setTimeout(() => {
+          handleMicToggle(true);
+        }, 1200);
+        return;
+      }
+
+      if (elderNumericId) {
+        postVoiceDiagnostic({
+          elder_id: elderNumericId,
+          language,
+          schedule_id: activeScheduleId,
+          recording_started: code !== "network_error",
+          failure_stage: code === "network_error" ? "network" : "asr",
+          details: msg,
+        });
+      }
+
       setSession((prev) => ({
         ...prev,
-        state: "error",
+        state: code === "network_error" ? "action_failed" : "asr_failed",
         errorMessage: msg,
       }));
     }
@@ -262,15 +424,29 @@ export function VoiceAssistant({
   async function handleRepeat() {
     if (!session.lastReply) return;
     setSession((prev) => ({ ...prev, state: "speaking" }));
-    await speakText(session.lastReply, language, session.speechRate);
-    setSession((prev) => ({ ...prev, state: "completed" }));
-  }
-
-  function handleToggleSlow() {
+    await audioPlaybackManager.repeatLast();
     setSession((prev) => ({
       ...prev,
-      speechRate: prev.speechRate === "slow" ? "normal" : "slow",
+      state: prev.pendingAction ? "confirmation_required" : "completed",
     }));
+  }
+
+  async function handleToggleSlow() {
+    const nextRate: "normal" | "slow" = session.speechRate === "slow" ? "normal" : "slow";
+    setSession((prev) => ({
+      ...prev,
+      speechRate: nextRate,
+    }));
+    if (nextRate === "slow" && session.lastReply) {
+      setSession((prev) => ({ ...prev, state: "speaking" }));
+      await speakText(session.lastReply, language, "slow", {
+        allowFallback: allowVoiceFallback,
+      });
+      setSession((prev) => ({
+        ...prev,
+        state: prev.pendingAction ? "confirmation_required" : "completed",
+      }));
+    }
   }
 
   async function handleConfirm() {
@@ -301,14 +477,17 @@ export function VoiceAssistant({
     }
   }
 
-  const isListening = session.state === "listening";
+  const isListening =
+    session.state === "listening" ||
+    session.state === "detecting_speech" ||
+    session.state === "still_listening";
 
   return (
     <div className="flex flex-col gap-4">
       <button
         type="button"
-        onClick={handleMicToggle}
-        disabled={!speechSupported}
+        onClick={() => handleMicToggle(false)}
+        disabled={!speechSupported || session.state === "initializing_mic"}
         className={`flex min-h-[128px] w-full flex-col items-center justify-center gap-2 rounded-3xl px-6 py-5 text-white shadow-lg transition ${
           isListening
             ? "animate-pulse bg-[var(--color-danger)]"
@@ -321,18 +500,20 @@ export function VoiceAssistant({
           <Mic className="h-12 w-12" aria-hidden="true" />
         )}
         <span className="text-3xl font-extrabold">
-          {isListening ? t.listening : t.speak}
+          {isListening ? "Done Speaking — Tap to Send" : session.state === "initializing_mic" ? "Starting Mic..." : t.speak}
         </span>
         <span className="text-base font-medium opacity-90">
           {!speechSupported
             ? t.buttonOnlyNotice
             : isListening
-              ? t.listening
-              : session.state === "processing"
-                ? t.thinking
-                : session.state === "speaking"
-                  ? "Speaking..."
-                  : "Microphone inactive — tap to speak"}
+              ? `Recorded ${recordedSec}s${countdownSec != null ? ` · ${countdownSec}s left` : ""}`
+              : session.state === "transcribing"
+                ? "Transcribing..."
+                : session.state === "understanding" || session.state === "processing"
+                  ? t.thinking
+                  : session.state === "speaking"
+                    ? "Speaking..."
+                    : "Microphone inactive — tap to speak"}
         </span>
       </button>
 
@@ -354,7 +535,7 @@ export function VoiceAssistant({
         </div>
       )}
 
-      <VoiceStatus session={session} />
+      <VoiceStatus session={session} countdownSec={countdownSec} />
 
       <VoiceControls
         speechRate={session.speechRate}
