@@ -31,7 +31,7 @@ export default function ElderPairPage() {
         setLoading(false);
         return;
       }
-      setElder(res.elder.id, res.elder.name, res.elder.language);
+      setElder(res.elder.id, res.elder.name, res.elder.language, true);
       router.push("/elder");
     } catch {
       setError("Could not connect to server. Please try again.");
@@ -57,7 +57,7 @@ export default function ElderPairPage() {
             autoComplete="one-time-code"
             value={code}
             onChange={(e) => setCode(e.target.value)}
-            placeholder="482910"
+            placeholder="DEMO-PAIR-1001"
             className="min-h-[76px] w-full rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-5 text-center font-mono text-4xl font-extrabold tracking-widest"
           />
         </label>

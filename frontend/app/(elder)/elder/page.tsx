@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import {
   Check,
   Languages,
+  Link2,
+  Menu,
   Mic,
   MicOff,
   PhoneCall,
@@ -12,6 +14,8 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
+  Unlink,
+  X,
 } from "lucide-react";
 import { Countdown } from "@/components/elder/Countdown";
 import { MedicineCard } from "@/components/elder/MedicineCard";
@@ -19,7 +23,13 @@ import { MicButton } from "@/components/elder/MicButton";
 import { SosButton } from "@/components/elder/SosButton";
 import { StateBanner } from "@/components/elder/StateBanner";
 import { BigButton } from "@/components/ui/BigButton";
-import { cancelSos, interpretVoice, triggerSos } from "@/lib/api";
+import {
+  cancelSos,
+  interpretVoice,
+  pairElderDevice,
+  triggerSos,
+  type VoicePromptContext,
+} from "@/lib/api";
 import {
   captureSpeechTranscript,
   requestWakeLock,
@@ -36,12 +46,21 @@ import { useIncidentStream } from "@/lib/useIncidentStream";
 
 export default function ElderMainPage() {
   const elderId = useElderStore((s) => s.elderId);
+  const elderName = useElderStore((s) => s.elderName);
   const language = useElderStore((s) => s.language);
+  const paired = useElderStore((s) => s.paired);
   const audioUnlocked = useElderStore((s) => s.audioUnlocked);
   const micPermission = useElderStore((s) => s.micPermission);
   const demoMode = useElderStore((s) => s.demoMode);
+  const setElder = useElderStore((s) => s.setElder);
+  const unpair = useElderStore((s) => s.unpair);
   const unlockAudio = useElderStore((s) => s.unlockAudio);
   const setMicPermission = useElderStore((s) => s.setMicPermission);
+
+  const [pairCode, setPairCode] = useState("");
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairError, setPairError] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const [ctx, dispatch] = useReducer(elderReducer, {
     ...initialElderContext,
@@ -176,11 +195,21 @@ export default function ElderMainPage() {
       recorderRef.current = null;
       dispatch({ type: "STOP_LISTENING" });
 
+      const voiceCtx: VoicePromptContext =
+        ctx.state === "medicine_prompt"
+          ? "MEDICINE_PROMPT"
+          : ctx.state === "checkin_prompt"
+            ? "CHECKIN_PROMPT"
+            : ctx.state === "sos_countdown"
+              ? "SOS_CANCEL_WINDOW"
+              : "NONE";
+
       const result = await interpretVoice(
         clip.blob,
         clip.mimeType,
         language,
-        transcript || "help"
+        transcript || "help",
+        voiceCtx
       );
       dispatch({
         type: "VOICE_RESULT",
@@ -238,10 +267,70 @@ export default function ElderMainPage() {
     }
   }
 
+  async function handlePairSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const cleaned = pairCode.trim();
+    if (cleaned.length < 4) {
+      setPairError("Please enter the pairing code from your family.");
+      return;
+    }
+    setPairBusy(true);
+    setPairError(null);
+    try {
+      const res = await pairElderDevice(cleaned);
+      setElder(res.elder.id, res.elder.name, res.elder.language, true);
+    } catch (err) {
+      setPairError((err as Error).message);
+    } finally {
+      setPairBusy(false);
+    }
+  }
+
+  // Screen 0: Unique pairing code gate (no login required for elder)
+  if (!paired) {
+    return (
+      <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
+        <h1 className="text-[var(--font-elder-title)] font-extrabold">
+          {t.appName}
+        </h1>
+        <p className="text-[var(--font-elder-body)]">
+          Enter the unique pairing code from your family&apos;s setup screen.
+        </p>
+
+        <form onSubmit={handlePairSubmit} className="flex flex-col gap-5">
+          <input
+            type="text"
+            value={pairCode}
+            onChange={(e) => setPairCode(e.target.value)}
+            placeholder="DEMO-PAIR-1001"
+            className="min-h-[76px] w-full rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-5 text-center font-mono text-3xl font-extrabold tracking-wider"
+          />
+
+          {pairError && (
+            <p className="rounded-xl bg-[var(--color-warn-bg)] p-4 text-2xl font-bold text-[var(--color-warn)]">
+              {pairError}
+            </p>
+          )}
+
+          <BigButton
+            type="submit"
+            icon={<Link2 className="h-9 w-9" />}
+            label={pairBusy ? "Connecting..." : "Connect Phone"}
+            variant="primary"
+            disabled={pairBusy}
+          />
+        </form>
+      </main>
+    );
+  }
+
   // Screen 1: Big Start tap to unlock audio
   if (!audioUnlocked) {
     return (
       <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-6 p-6">
+        <p className="text-2xl font-bold text-[var(--color-primary)]">
+          {elderName}
+        </p>
         <h1 className="text-[var(--font-elder-title)] font-extrabold">
           {t.appName}
         </h1>
@@ -292,17 +381,66 @@ export default function ElderMainPage() {
     <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-between gap-5 p-5">
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xl font-bold text-[var(--color-text-muted)]">
-            {t.appName}
-          </span>
-          <Link
-            href="/elder/language"
-            className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2 text-lg font-bold"
-          >
-            <Languages className="h-5 w-5" aria-hidden="true" />
-            <span>{language.toUpperCase()}</span>
-          </Link>
+          <div className="flex flex-col">
+            <span className="text-2xl font-extrabold text-[var(--color-text)]">
+              {elderName}
+            </span>
+            <span className="text-sm font-semibold text-[var(--color-text-muted)]">
+              {t.appName}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/elder/language"
+              className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-lg font-bold"
+            >
+              <Languages className="h-5 w-5" aria-hidden="true" />
+              <span>{language.toUpperCase()}</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-lg font-bold"
+            >
+              {menuOpen ? (
+                <X className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              )}
+              <span>Menu</span>
+            </button>
+          </div>
         </div>
+
+        {menuOpen && (
+          <nav
+            aria-label="Elder Menu"
+            className="flex flex-col gap-3 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+          >
+            <p className="text-xl font-extrabold">
+              Elder: {elderName}
+            </p>
+            <Link
+              href="/elder/language"
+              onClick={() => setMenuOpen(false)}
+              className="flex min-h-[56px] items-center gap-3 rounded-xl border-2 border-[var(--color-border)] px-4 text-xl font-bold"
+            >
+              <Languages className="h-6 w-6" aria-hidden="true" />
+              <span>{t.chooseLanguage}</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                unpair();
+              }}
+              className="flex min-h-[56px] items-center gap-3 rounded-xl border-2 border-[var(--color-border)] px-4 text-xl font-bold"
+            >
+              <Unlink className="h-6 w-6" aria-hidden="true" />
+              <span>Change Pairing Code</span>
+            </button>
+          </nav>
+        )}
 
         <StateBanner state={ctx.state} text={getBannerText()} />
       </div>

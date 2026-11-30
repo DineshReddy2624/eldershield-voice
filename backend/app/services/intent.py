@@ -36,16 +36,92 @@ class IntentResult:
     spoken_reply_key: str
 
 
+_INTENT_PHRASES: Dict[str, tuple[str, ...]] = {
+    "SOS": (
+        "help",
+        "sos",
+        "emergency",
+        "kapadandi",
+        "kaapadandi",
+        "kapad",
+        "కాపాడండి",
+        "సహాయం",
+        "sahayam",
+        "madad",
+        "मदद",
+        "bachao",
+        "बचाओ",
+        "udavi",
+        "உதவி",
+        "காப்பாற்றுங்கள்",
+    ),
+    "CANCEL": (
+        "cancel",
+        "stop",
+        "raddu",
+        "రద్దు",
+        "ఆపండి",
+        "radd",
+        "रद्द",
+        "रोको",
+        "rathu",
+        "ரத்து",
+    ),
+    "TAKEN": (
+        "taken",
+        "yes",
+        "teesukunnanu",
+        "vesukunnanu",
+        "తీసుకున్నాను",
+        "వేసుకున్నాను",
+        "le li",
+        "ले ली",
+        "eduthen",
+        "எடுத்தேன்",
+    ),
+    "LATER": (
+        "later",
+        "tarvata",
+        "తర్వాత",
+        "baad mein",
+        "बाद में",
+        "piragu",
+        "பிறகு",
+    ),
+    "SAFE": (
+        "safe",
+        "fine",
+        "kshemanga",
+        "bagunnanu",
+        "క్షేమంగా",
+        "బాగున్నాను",
+        "surakshit",
+        "सुरक्षित",
+        "ठीक हूँ",
+        "nalam",
+        "நலமாக",
+    ),
+}
+
+
 def interpret(
     transcript: str, locale: str, context: str, confidence: float
 ) -> IntentResult:
-    """
-    Multilingual intent engine stub returning UNKNOWN.
+    """Multilingual phrase-matching intent engine for te-IN, hi-IN, ta-IN, en-IN."""
+    _ = locale
+    normalized = transcript.strip().lower()
+    allowed = _CONTEXT_ALLOWED_INTENTS.get(context, _CONTEXT_ALLOWED_INTENTS["NONE"])
 
-    Person C will replace the internals with local phrase matching while keeping
-    this exact function signature.
-    """
-    _ = (transcript, locale, context)
+    for intent_name, phrases in _INTENT_PHRASES.items():
+        if intent_name not in allowed:
+            continue
+        if any(phrase in normalized for phrase in phrases):
+            return IntentResult(
+                intent=intent_name,
+                confidence=confidence,
+                spoken_reply_key=_DEFAULT_REPLY_KEYS[intent_name],
+            )
+
     return IntentResult(
         intent="UNKNOWN",
         confidence=confidence,

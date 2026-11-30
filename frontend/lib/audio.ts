@@ -9,6 +9,13 @@ const LANG_TO_BCP47: Record<LanguageCode, string> = {
 
 let currentAudio: HTMLAudioElement | null = null;
 let sharedAudioCtx: AudioContext | null = null;
+let cachedVoices: SpeechSynthesisVoice[] = [];
+
+function refreshVoices(): SpeechSynthesisVoice[] {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return [];
+  cachedVoices = window.speechSynthesis.getVoices();
+  return cachedVoices;
+}
 
 export function unlockAudioContext(): void {
   if (typeof window === "undefined") return;
@@ -19,8 +26,11 @@ export function unlockAudioContext(): void {
   if (sharedAudioCtx?.state === "suspended") {
     sharedAudioCtx.resume().catch(() => {});
   }
-  // Prime speechSynthesis on iOS/Android
   if ("speechSynthesis" in window) {
+    refreshVoices();
+    window.speechSynthesis.onvoiceschanged = () => {
+      refreshVoices();
+    };
     window.speechSynthesis.cancel();
   }
 }
@@ -38,7 +48,7 @@ export function stopSpeaking(): void {
 
 function pickVoiceForLang(bcp47: string): SpeechSynthesisVoice | null {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  const voices = window.speechSynthesis.getVoices();
+  const voices = cachedVoices.length ? cachedVoices : refreshVoices();
   if (!voices.length) return null;
   const target = bcp47.toLowerCase();
   const shortCode = target.split("-")[0];

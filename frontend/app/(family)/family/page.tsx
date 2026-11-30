@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 import {
   Bell,
   ExternalLink,
   HandHeart,
+  LogOut,
   PhoneCall,
   RefreshCw,
   RotateCcw,
@@ -20,23 +22,43 @@ import { StatusCard } from "@/components/family/StatusCard";
 import { Timeline } from "@/components/family/Timeline";
 import { BigButton } from "@/components/ui/BigButton";
 import { Toast } from "@/components/ui/Toast";
-import { createElder, resetDemoState, respondToIncident } from "@/lib/api";
+import { createElder, logoutUser, resetDemoState, respondToIncident } from "@/lib/api";
 import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
-import { useElderStore } from "@/lib/store";
+import { useAuthStore, useElderStore } from "@/lib/store";
 import { useIncidentStream } from "@/lib/useIncidentStream";
 
 export default function FamilyDashboardPage() {
+  const router = useRouter();
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const authUser = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+
   const elderId = useElderStore((s) => s.elderId);
   const demoMode = useElderStore((s) => s.demoMode);
   const setDemoMode = useElderStore((s) => s.setDemoMode);
   const { data, status, isReconnecting, error, refresh } =
-    useIncidentStream(elderId);
+    useIncidentStream(elderId, Boolean(accessToken));
+
+  useEffect(() => {
+    if (!accessToken) {
+      router.replace("/family/login");
+    }
+  }, [accessToken, router]);
+
+  async function handleLogout() {
+    await logoutUser().catch(() => {});
+    logout();
+    router.replace("/family/login");
+  }
+
   const [pushMessage, setPushMessage] = useState<string | null>(null);
   const [togglingShare, setTogglingShare] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [acknowledging, setAcknowledging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const iosWarning = isIosNonStandalone();
+
+  if (!accessToken) return null;
 
   const latestIncident = data?.incidents[0];
   const hasUrgentSos =
@@ -91,6 +113,9 @@ export default function FamilyDashboardPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-extrabold">Family Dashboard</h1>
+          <p className="text-sm font-semibold text-[var(--color-text-muted)]">
+            Signed in as {authUser?.full_name ?? "Family Member"}
+          </p>
           <div className="mt-1 flex items-center gap-2 text-sm text-[var(--color-text-muted)]">
             {isReconnecting ? (
               <span className="inline-flex items-center gap-1 rounded-lg bg-[var(--color-warn-bg)] px-2.5 py-1 font-bold text-[var(--color-warn)]">
@@ -179,6 +204,14 @@ export default function FamilyDashboardPage() {
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             <span>{resetting ? "Resetting..." : "Reset Demo"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-bold"
+          >
+            <LogOut className="h-4 w-4" aria-hidden="true" />
+            <span>Logout</span>
           </button>
         </div>
       </header>

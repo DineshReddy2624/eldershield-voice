@@ -10,6 +10,7 @@ import type {
   VoiceInterpretResponse,
 } from "./api-types";
 import { getMessages } from "./i18n";
+import { useAuthStore, type AuthUser } from "./store";
 
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 
@@ -50,7 +51,7 @@ function mapBackendIncident(raw: Record<string, unknown>): Incident {
     events: rawEvents.map((ev: Record<string, unknown>, idx) => {
       const evType = String(ev.event ?? ev.type ?? "contact_alerted");
       const mappedType: Incident["events"][number]["type"] =
-        evType.includes("RAISED") || evType === "sos_raised"
+        evType.includes("RAISED") || evType.includes("TRIGGERED") || evType === "sos_raised"
           ? "sos_raised"
           : evType.includes("NO_RESPONSE") || evType === "no_response"
             ? "no_response"
@@ -76,20 +77,120 @@ function mapBackendIncident(raw: Record<string, unknown>): Incident {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = useAuthStore.getState().accessToken;
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
   });
 
   if (!res.ok) {
-    throw new Error(`API error ${res.status}: ${path}`);
+    let detail = `API error ${res.status}: ${path}`;
+    try {
+      const errBody = (await res.json()) as { detail?: string; message?: string };
+      if (errBody.detail || errBody.message) {
+        detail = errBody.detail ?? errBody.message ?? detail;
+      }
+    } catch {
+      // keep default message
+    }
+    throw new Error(detail);
   }
 
   return (await res.json()) as T;
 }
+
+/* ---------------- Auth & Adult Profile ---------------- */
+
+export interface RegisterPayload {
+  full_name: string;
+  email: string;
+  password: string;
+  confirm_password: string;
+  preferred_language: LanguageCode;
+  phone_number?: string;
+}
+
+export interface RegisterResponse {
+  message: string;
+  email: string;
+  verification_required: boolean;
+  delivery_mode: "smtp" | "demo";
+  expires_in_seconds: number;
+  demo_otp?: string | null;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  expires_in_seconds: number;
+  user: AuthUser;
+}
+
+export interface AdultProfilePayload {
+  full_name: string;
+  phone_number: string;
+  preferred_language: LanguageCode;
+  relationship_to_elder: string;
+  address?: string;
+  emergency_contact_name: string;
+  emergency_contact_phone: string;
+}
+
+export function registerUser(payload: RegisterPayload) {
+  return apiFetch<RegisterResponse>("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function verifyOtp(email: string, otp: string) {
+  return apiFetch<AuthResponse>("/api/auth/verify-otp", {
+    method: "POST",
+    body: JSON.stringify({ email, otp }),
+  });
+}
+
+export function resendOtp(email: string) {
+  return apiFetch<{ message: string; demo_otp?: string | null }>(
+    "/api/auth/resend-otp",
+    {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }
+  );
+}
+
+export function loginUser(email: string, password: string) {
+  return apiFetch<AuthResponse>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function logoutUser() {
+  return apiFetch<{ ok: boolean }>("/api/auth/logout", {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export function fetchAdultProfile() {
+  return apiFetch<AuthUser>("/api/adult/profile");
+}
+
+export function updateAdultProfile(payload: AdultProfilePayload) {
+  return apiFetch<AuthUser>("/api/adult/profile", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+/* ---------------- Elder, Contacts, Schedules, Pairing ---------------- */
 
 export interface ElderIncidentsResponse {
   elder: Elder;
@@ -113,7 +214,7 @@ export async function createElder(payload: {
     method: "POST",
     body: JSON.stringify({
       display_name: payload.name,
-      language: payload.language.toUpperCase(),
+      language: payload.language.toLowerCase(),
       sharing_enabled: payload.sharing_enabled ?? true,
     }),
   });
@@ -131,7 +232,7 @@ export function saveElderContacts(
   contacts: Omit<Contact, "id" | "elder_id">[]
 ) {
   const numericId = toNumericId(elderId);
-  return apiFetch<{ contacts: Contact[] }>(`/api/elders/${numericId}/contacts`, {
+  return apiFetch<Contact[]>(`/api/elders/${numericId}/contacts`, {
     method: "POST",
     body: JSON.stringify({ contacts }),
   });
@@ -155,16 +256,15 @@ export function createElderSchedule(
 export async function pairElderDevice(code: string): Promise<PairResponse> {
   const raw = await apiFetch<Record<string, unknown>>("/api/pair", {
     method: "POST",
-    body: JSON.stringify({ code }),
+    body: JSON.stringify({ pairing_code: code.trim() }),
   });
-  const rawElder = (raw.elder ?? {}) as Record<string, unknown>;
   return {
-    paired: Boolean(raw.paired ?? true),
+    paired: true,
     elder: {
-      id: String(rawElder.id ?? "1"),
-      name: String(rawElder.display_name ?? rawElder.name ?? "Elder"),
-      language: String(rawElder.language ?? "te").toLowerCase() as LanguageCode,
-      sharing_enabled: Boolean(rawElder.sharing_enabled ?? true),
+      id: String(raw.elder_id ?? raw.id ?? "1"),
+      name: String(raw.display_name ?? raw.name ?? "Elder"),
+      language: String(raw.language ?? "te").toLowerCase() as LanguageCode,
+      sharing_enabled: true,
     },
   };
 }
@@ -186,6 +286,7 @@ export async function fetchElderIncidents(
       id: String(rawElder.id ?? numericId),
       name: String(rawElder.display_name ?? rawElder.name ?? "Elder"),
       language: String(rawElder.language ?? "te").toLowerCase() as LanguageCode,
+      pairing_code: rawElder.pairing_code ? String(rawElder.pairing_code) : undefined,
       sharing_enabled: Boolean(rawElder.sharing_enabled ?? true),
     },
     incidents: Array.isArray(rawIncidents)
@@ -203,6 +304,8 @@ export async function fetchElderIncidents(
       : [],
   };
 }
+
+/* ---------------- SOS, Voice & Ack ---------------- */
 
 export async function triggerSos(
   elderId: string,
@@ -257,11 +360,18 @@ function matchesUrgentSosKeyword(transcript: string): boolean {
   return URGENT_SOS_KEYWORDS.some((kw) => lower.includes(kw));
 }
 
+export type VoicePromptContext =
+  | "NONE"
+  | "MEDICINE_PROMPT"
+  | "CHECKIN_PROMPT"
+  | "SOS_CANCEL_WINDOW";
+
 export async function interpretVoice(
   _audio: Blob,
   _mimeType: string,
   language: LanguageCode,
-  transcript = "help"
+  transcript = "help",
+  context: VoicePromptContext = "NONE"
 ): Promise<VoiceInterpretResponse> {
   const localeMap: Record<LanguageCode, string> = {
     te: "te-IN",
@@ -272,7 +382,6 @@ export async function interpretVoice(
   const effectiveTranscript = transcript.trim() || "help";
   const t = getMessages(language);
 
-  // Fast local keyword check for Telugu/Hindi/Tamil/English urgent help words
   if (matchesUrgentSosKeyword(effectiveTranscript)) {
     return {
       intent: "SOS",
@@ -293,15 +402,13 @@ export async function interpretVoice(
     body: JSON.stringify({
       transcript: effectiveTranscript,
       locale: localeMap[language] ?? "en-IN",
-      context: "NONE",
+      context,
       confidence: 0.9,
     }),
   });
 
   const normalizedIntent: VoiceIntent =
-    raw.intent === "HELP"
-      ? "SOS"
-      : (raw.intent as VoiceIntent);
+    raw.intent === "HELP" ? "SOS" : (raw.intent as VoiceIntent);
 
   const localizedReply =
     normalizedIntent === "SOS"
@@ -323,7 +430,7 @@ export function setElderLanguage(elderId: string, language: LanguageCode) {
   const numericId = toNumericId(elderId);
   return apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`, {
     method: "PUT",
-    body: JSON.stringify({ language: language.toUpperCase() }),
+    body: JSON.stringify({ language: language.toLowerCase() }),
   });
 }
 
