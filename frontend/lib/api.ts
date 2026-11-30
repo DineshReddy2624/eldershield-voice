@@ -396,8 +396,17 @@ export async function fetchElderIncidents(
   const numericId = toNumericId(elderId);
   const [rawElder, rawIncidents, rawSchedules, rawMeds, rawCheckin] =
     await Promise.all([
-      apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`),
-      apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/incidents`),
+      apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`).catch(
+        () =>
+          ({
+            id: numericId,
+            display_name: "Elder",
+            sharing_enabled: true,
+          }) as Record<string, unknown>
+      ),
+      apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/incidents`).catch(
+        () => [] as Record<string, unknown>[]
+      ),
       apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/schedules`).catch(
         () => []
       ),

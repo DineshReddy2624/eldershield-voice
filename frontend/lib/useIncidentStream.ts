@@ -83,6 +83,12 @@ export function useIncidentStream(
         });
 
         if (!res.ok || !res.body) {
+          // 401/403 → elder not yet linked or token expired; fall back to polling
+          if (res.status === 401 || res.status === 403) {
+            setStatus("polling");
+            startPollingFallback();
+            return;
+          }
           throw new Error(`Stream HTTP ${res.status}`);
         }
 
