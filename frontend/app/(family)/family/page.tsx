@@ -22,7 +22,12 @@ import { StatusCard } from "@/components/family/StatusCard";
 import { Timeline } from "@/components/family/Timeline";
 import { BigButton } from "@/components/ui/BigButton";
 import { Toast } from "@/components/ui/Toast";
-import { createElder, logoutUser, resetDemoState, respondToIncident } from "@/lib/api";
+import {
+  logoutUser,
+  resetDemoState,
+  respondToIncident,
+  updateElder,
+} from "@/lib/api";
 import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
 import { useAuthStore, useElderStore } from "@/lib/store";
 import { useIncidentStream } from "@/lib/useIncidentStream";
@@ -97,9 +102,7 @@ export default function FamilyDashboardPage() {
     if (!data?.elder) return;
     setTogglingShare(true);
     try {
-      await createElder({
-        name: data.elder.name,
-        language: data.elder.language,
+      await updateElder(data.elder.id, {
         sharing_enabled: !sharingEnabled,
       });
       await refresh();

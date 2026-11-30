@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Save } from "lucide-react";
 import { BigButton } from "@/components/ui/BigButton";
-import { updateAdultProfile } from "@/lib/api";
+import { fetchAdultProfile, updateAdultProfile } from "@/lib/api";
 import type { LanguageCode } from "@/lib/api-types";
 import { useAuthStore } from "@/lib/store";
 
@@ -35,8 +35,26 @@ export default function FamilyProfilePage() {
   useEffect(() => {
     if (!accessToken) {
       router.replace("/family/login");
+      return;
     }
-  }, [accessToken, router]);
+    let active = true;
+    fetchAdultProfile()
+      .then((profile) => {
+        if (!active) return;
+        setUser(profile);
+        setFullName(profile.full_name ?? "");
+        setPhoneNumber(profile.phone_number ?? "");
+        setPreferredLanguage(profile.preferred_language ?? "te");
+        setRelationship(profile.relationship_to_elder ?? "Son / Daughter");
+        setAddress(profile.address ?? "");
+        setEmergencyName(profile.emergency_contact_name ?? "");
+        setEmergencyPhone(profile.emergency_contact_phone ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [accessToken, router, setUser]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

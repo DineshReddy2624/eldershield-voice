@@ -205,6 +205,21 @@ export interface PairResponse {
   contacts?: Contact[];
 }
 
+function mapElder(raw: Record<string, unknown>): Elder {
+  return {
+    id: String(raw.id ?? "1"),
+    name: String(raw.display_name ?? raw.name ?? "Elder"),
+    language: String(raw.language ?? "te").toLowerCase() as LanguageCode,
+    pairing_code: raw.pairing_code ? String(raw.pairing_code) : undefined,
+    sharing_enabled: Boolean(raw.sharing_enabled ?? true),
+  };
+}
+
+export async function listElders(): Promise<Elder[]> {
+  const rows = await apiFetch<Record<string, unknown>[]>("/api/elders");
+  return Array.isArray(rows) ? rows.map(mapElder) : [];
+}
+
 export async function createElder(payload: {
   name: string;
   language: LanguageCode;
@@ -218,23 +233,55 @@ export async function createElder(payload: {
       sharing_enabled: payload.sharing_enabled ?? true,
     }),
   });
-  return {
-    id: String(raw.id ?? "1"),
-    name: String(raw.display_name ?? raw.name ?? payload.name),
-    language: String(raw.language ?? payload.language).toLowerCase() as LanguageCode,
-    pairing_code: raw.pairing_code ? String(raw.pairing_code) : undefined,
-    sharing_enabled: Boolean(raw.sharing_enabled ?? true),
-  } satisfies Elder;
+  return mapElder(raw);
+}
+
+export async function updateElder(
+  elderId: string,
+  payload: {
+    name?: string;
+    language?: LanguageCode;
+    sharing_enabled?: boolean;
+  }
+) {
+  const numericId = toNumericId(elderId);
+  const raw = await apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`, {
+    method: "PUT",
+    body: JSON.stringify({
+      ...(payload.name !== undefined ? { display_name: payload.name } : {}),
+      ...(payload.language !== undefined
+        ? { language: payload.language.toLowerCase() }
+        : {}),
+      ...(payload.sharing_enabled !== undefined
+        ? { sharing_enabled: payload.sharing_enabled }
+        : {}),
+    }),
+  });
+  return mapElder(raw);
+}
+
+export function fetchElderContacts(elderId: string) {
+  const numericId = toNumericId(elderId);
+  return apiFetch<Contact[]>(`/api/elders/${numericId}/contacts`);
 }
 
 export function saveElderContacts(
   elderId: string,
-  contacts: Omit<Contact, "id" | "elder_id">[]
+  contacts: Omit<Contact, "id" | "elder_id">[],
+  preferredLanguage: LanguageCode = "te"
 ) {
   const numericId = toNumericId(elderId);
   return apiFetch<Contact[]>(`/api/elders/${numericId}/contacts`, {
     method: "POST",
-    body: JSON.stringify({ contacts }),
+    body: JSON.stringify({
+      contacts: contacts.map((c) => ({
+        name: c.name,
+        phone: c.phone,
+        priority: c.priority,
+        preferred_language: preferredLanguage.toLowerCase(),
+        enabled: true,
+      })),
+    }),
   });
 }
 

@@ -1,40 +1,122 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowRight, CheckCircle2, ShieldCheck, ShieldOff } from "lucide-react";
 import { BigButton } from "@/components/ui/BigButton";
+import { Spinner } from "@/components/ui/Spinner";
 import { Toast } from "@/components/ui/Toast";
 import {
   createElder,
   createElderSchedule,
+  fetchAdultProfile,
+  fetchElderContacts,
+  listElders,
   saveElderContacts,
+  updateElder,
 } from "@/lib/api";
 import type { LanguageCode } from "@/lib/api-types";
-import { useElderStore } from "@/lib/store";
+import { useAuthStore, useElderStore } from "@/lib/store";
 import { ContactList, type DraftContact } from "./ContactList";
 
 export function SetupStepper() {
   const setElder = useElderStore((s) => s.setElder);
+  const authUser = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
 
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
-  const [elderId, setElderId] = useState("elder-1");
-  const [elderName, setElderName] = useState("Lakshmi Devi");
-  const [language, setLanguage] = useState<LanguageCode>("te");
+  const [elderId, setElderId] = useState<string | null>(null);
+  const [elderName, setElderName] = useState("");
+  const [language, setLanguage] = useState<LanguageCode>(
+    authUser?.preferred_language ?? "te"
+  );
   const [contacts, setContacts] = useState<DraftContact[]>([
-    { name: "Ravi (Son)", phone: "+919876543210", priority: 1 },
-    { name: "Anitha (Daughter)", phone: "+919876543211", priority: 2 },
+    { name: "", phone: "", priority: 1 },
   ]);
   const [medLabel, setMedLabel] = useState("Morning Blood Pressure Tablet");
   const [medTime, setMedTime] = useState("08:30");
   const [checkinTime, setCheckinTime] = useState("14:00");
   const [consentGiven, setConsentGiven] = useState(true);
   const [sharingEnabled, setSharingEnabled] = useState(true);
-  const [pairingCode, setPairingCode] = useState("482910");
+  const [pairingCode, setPairingCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "safe" | "warn" } | null>(
     null
   );
+
+  useEffect(() => {
+    let active = true;
+
+    async function hydrate() {
+      try {
+        const [profile, elders] = await Promise.all([
+          fetchAdultProfile().catch(() => authUser),
+          listElders().catch(() => []),
+        ]);
+        if (!active) return;
+
+        if (profile) {
+          setUser(profile);
+          setLanguage(profile.preferred_language ?? "te");
+        }
+
+        const primaryElder = elders[0];
+        if (primaryElder) {
+          setElderId(primaryElder.id);
+          setElderName(primaryElder.name);
+          setLanguage(primaryElder.language);
+          setSharingEnabled(primaryElder.sharing_enabled);
+          if (primaryElder.pairing_code) {
+            setPairingCode(primaryElder.pairing_code);
+          }
+
+          const savedContacts = await fetchElderContacts(primaryElder.id).catch(
+            () => []
+          );
+          if (!active) return;
+
+          if (savedContacts.length > 0) {
+            setContacts(
+              savedContacts.map((c, idx) => ({
+                name: c.name,
+                phone: c.phone,
+                priority: c.priority ?? idx + 1,
+              }))
+            );
+            return;
+          }
+        }
+
+        // Pre-fill contacts from the Adult's saved profile & backup emergency contact
+        const prefilled: DraftContact[] = [];
+        if (profile?.full_name && profile?.phone_number) {
+          prefilled.push({
+            name: profile.full_name,
+            phone: profile.phone_number,
+            priority: 1,
+          });
+        }
+        if (profile?.emergency_contact_name && profile?.emergency_contact_phone) {
+          prefilled.push({
+            name: profile.emergency_contact_name,
+            phone: profile.emergency_contact_phone,
+            priority: prefilled.length + 1,
+          });
+        }
+        if (prefilled.length > 0) {
+          setContacts(prefilled);
+        }
+      } finally {
+        if (active) setLoadingInitial(false);
+      }
+    }
+
+    hydrate();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleStep1() {
     if (!elderName.trim()) {
@@ -43,40 +125,55 @@ export function SetupStepper() {
     }
     setBusy(true);
     try {
-      const created = await createElder({
-        name: elderName.trim(),
-        language,
-        sharing_enabled: sharingEnabled,
-      });
-      setElderId(created.id);
-      if (created.pairing_code) setPairingCode(created.pairing_code);
-      setElder(created.id, created.name, created.language);
+      const saved = elderId
+        ? await updateElder(elderId, {
+            name: elderName.trim(),
+            language,
+            sharing_enabled: sharingEnabled,
+          })
+        : await createElder({
+            name: elderName.trim(),
+            language,
+            sharing_enabled: sharingEnabled,
+          });
+
+      setElderId(saved.id);
+      if (saved.pairing_code) setPairingCode(saved.pairing_code);
+      setElder(saved.id, saved.name, saved.language, false);
       setStep(2);
-    } catch {
-      setToast({ msg: "Could not save elder details.", tone: "warn" });
+    } catch (err) {
+      setToast({ msg: (err as Error).message, tone: "warn" });
     } finally {
       setBusy(false);
     }
   }
 
   async function handleStep2() {
-    const valid = contacts.filter((c) => c.name.trim() && c.phone.trim());
+    if (!elderId) return;
+    const valid = contacts
+      .filter((c) => c.name.trim() && c.phone.trim())
+      .map((c, idx) => ({
+        name: c.name.trim(),
+        phone: c.phone.trim(),
+        priority: idx + 1,
+      }));
     if (valid.length === 0) {
       setToast({ msg: "Add at least one emergency contact.", tone: "warn" });
       return;
     }
     setBusy(true);
     try {
-      await saveElderContacts(elderId, valid);
+      await saveElderContacts(elderId, valid, language);
       setStep(3);
-    } catch {
-      setToast({ msg: "Could not save contacts.", tone: "warn" });
+    } catch (err) {
+      setToast({ msg: (err as Error).message, tone: "warn" });
     } finally {
       setBusy(false);
     }
   }
 
   async function handleStep3() {
+    if (!elderId) return;
     setBusy(true);
     try {
       if (medLabel.trim()) {
@@ -92,31 +189,39 @@ export function SetupStepper() {
         time_of_day: checkinTime,
       });
       setStep(4);
-    } catch {
-      setToast({ msg: "Could not save schedules.", tone: "warn" });
+    } catch (err) {
+      setToast({ msg: (err as Error).message, tone: "warn" });
     } finally {
       setBusy(false);
     }
   }
 
   async function handleStep4() {
+    if (!elderId) return;
     if (!consentGiven) {
       setToast({ msg: "Please confirm elder consent before pairing.", tone: "warn" });
       return;
     }
     setBusy(true);
     try {
-      await createElder({
-        name: elderName.trim(),
-        language,
+      const updated = await updateElder(elderId, {
         sharing_enabled: sharingEnabled,
       });
+      if (updated.pairing_code) setPairingCode(updated.pairing_code);
       setStep(5);
-    } catch {
-      setToast({ msg: "Could not save sharing preference.", tone: "warn" });
+    } catch (err) {
+      setToast({ msg: (err as Error).message, tone: "warn" });
     } finally {
       setBusy(false);
     }
+  }
+
+  if (loadingInitial) {
+    return (
+      <div className="rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-6">
+        <Spinner label="Loading your saved family & elder details..." />
+      </div>
+    );
   }
 
   return (
@@ -134,6 +239,7 @@ export function SetupStepper() {
               type="text"
               value={elderName}
               onChange={(e) => setElderName(e.target.value)}
+              placeholder="Enter elder's name"
               className="min-h-[56px] rounded-xl border-2 border-[var(--color-border)] px-4 text-xl font-semibold"
             />
           </label>
@@ -260,7 +366,7 @@ export function SetupStepper() {
 
           <BigButton
             icon={<ArrowRight className="h-7 w-7" />}
-            label={busy ? "Generating Code..." : "Show Pairing Code"}
+            label={busy ? "Saving..." : "Show Pairing Code"}
             disabled={busy}
             onClick={handleStep4}
           />
@@ -272,10 +378,11 @@ export function SetupStepper() {
           <CheckCircle2 className="h-12 w-12 text-[var(--color-safe)]" aria-hidden="true" />
           <h2 className="text-2xl font-extrabold">Ready to Pair Elder Phone</h2>
           <p className="text-lg text-[var(--color-text-muted)]">
-            Open <strong>/elder/pair</strong> on {elderName}&apos;s phone and enter:
+            Open <strong>/elder</strong> on {elderName}&apos;s phone and enter this
+            unique code:
           </p>
-          <div className="rounded-2xl bg-[var(--color-surface-muted)] px-8 py-5 font-mono text-5xl font-extrabold tracking-widest">
-            {pairingCode}
+          <div className="rounded-2xl bg-[var(--color-surface-muted)] px-8 py-5 font-mono text-4xl font-extrabold tracking-widest">
+            {pairingCode || "DEMO-PAIR-1001"}
           </div>
           <Link
             href="/family"
