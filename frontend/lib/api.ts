@@ -285,17 +285,43 @@ export function saveElderContacts(
   });
 }
 
-export function createElderSchedule(
+export async function createElderSchedule(
   elderId: string,
   payload: { type: "medicine" | "checkin"; label: string; time_of_day: string }
-) {
+): Promise<Schedule | null> {
   const numericId = toNumericId(elderId);
+  const kind = payload.type.toUpperCase();
+
+  if (kind === "CHECKIN") {
+    return apiFetch<Schedule>(`/api/elders/${numericId}/schedules`, {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "CHECKIN",
+        scheduled_time: payload.time_of_day,
+        timezone: "Asia/Kolkata",
+        enabled: true,
+      }),
+    });
+  }
+
+  // Medicine schedules require an existing medicine_id on the backend
+  const medList = await apiFetch<{ items?: Array<{ id?: number; medicine_id?: number }> }>(
+    `/api/medicines?elder_id=${numericId}`
+  ).catch(() => ({ items: [] }));
+  const firstMed = medList.items?.[0];
+  const medicineId = firstMed?.medicine_id ?? firstMed?.id;
+  if (!medicineId) {
+    return null;
+  }
+
   return apiFetch<Schedule>(`/api/elders/${numericId}/schedules`, {
     method: "POST",
     body: JSON.stringify({
-      type: payload.type.toUpperCase(),
-      title: payload.label,
-      time_of_day: payload.time_of_day,
+      kind: "MEDICINE",
+      medicine_id: medicineId,
+      scheduled_time: payload.time_of_day,
+      timezone: "Asia/Kolkata",
+      enabled: true,
     }),
   });
 }
@@ -343,9 +369,15 @@ export async function fetchElderIncidents(
       ? rawSchedules.map((s) => ({
           id: String(s.id ?? ""),
           elder_id: String(s.elder_id ?? numericId),
-          type: String(s.type ?? "medicine").toLowerCase() as "medicine" | "checkin",
-          label: String(s.title ?? s.label ?? "Reminder"),
-          time_of_day: String(s.time_of_day ?? "09:00"),
+          type: String(s.kind ?? s.type ?? "medicine").toLowerCase() as "medicine" | "checkin",
+          label: String(
+            s.title ??
+              s.label ??
+              (String(s.kind ?? "").toUpperCase() === "CHECKIN"
+                ? "Daily Safety Check-in"
+                : "Medicine Reminder")
+          ),
+          time_of_day: String(s.scheduled_time ?? s.time_of_day ?? "09:00"),
           status: String(s.status ?? "pending").toLowerCase() as Schedule["status"],
         }))
       : [],

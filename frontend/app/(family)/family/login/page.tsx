@@ -160,6 +160,7 @@ export default function FamilyLoginPage() {
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="ananya@example.com"
@@ -172,6 +173,7 @@ export default function FamilyLoginPage() {
             <input
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
@@ -248,6 +250,7 @@ export default function FamilyLoginPage() {
               type="password"
               required
               minLength={8}
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
@@ -260,6 +263,7 @@ export default function FamilyLoginPage() {
               type="password"
               required
               minLength={8}
+              autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               className="min-h-[52px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg"
