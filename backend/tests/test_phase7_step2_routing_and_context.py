@@ -6,7 +6,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.core.time import utcnow
+from app.core.time import get_elder_today_window_utc, utcnow
 from app.models import AdultNotification, DailyCheckin, ElderProfile, Medicine, MedicineLog, MedicineStatus, Schedule, SosIncident
 from app.services.voice.conversation_manager import clear_all_voice_sessions, get_voice_session
 
@@ -19,6 +19,17 @@ def _seed_med_log(
     status: MedicineStatus = MedicineStatus.PENDING,
 ) -> tuple[Medicine, MedicineLog]:
     now = utcnow()
+    elder = db.query(ElderProfile).filter(ElderProfile.id == elder_id).first()
+    tz_name = elder.timezone if elder is not None else "Asia/Kolkata"
+    _, day_start_utc, day_end_utc = get_elder_today_window_utc(tz_name, now_utc=now)
+    # Keep seeded logs strictly inside the elder's local today window even near midnight IST
+    scheduled_for = min(
+        now + timedelta(seconds=med_index + 5),
+        day_end_utc - timedelta(seconds=60 - med_index),
+    )
+    if scheduled_for < day_start_utc:
+        scheduled_for = day_start_utc + timedelta(minutes=med_index + 1)
+
     meds = db.query(Medicine).filter(Medicine.elder_id == elder_id).order_by(Medicine.id.asc()).all()
     sched = db.query(Schedule).filter(Schedule.elder_id == elder_id).first()
     assert len(meds) > med_index and sched is not None
@@ -27,8 +38,8 @@ def _seed_med_log(
         elder_id=elder_id,
         medicine_id=med.id,
         schedule_id=sched.id,
-        scheduled_for=now + timedelta(hours=med_index + 1),
-        next_reminder_at=now + timedelta(hours=med_index),
+        scheduled_for=scheduled_for,
+        next_reminder_at=scheduled_for,
         status=status,
     )
     db.add(log)

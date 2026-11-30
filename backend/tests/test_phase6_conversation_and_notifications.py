@@ -235,7 +235,7 @@ def test_phase6a_elder_device_blocked_from_notifications_adult_cancel_and_sos_in
         medicine_id=med.id,
         schedule_id=sched.id,
         status=MedicineStatus.PENDING,
-        scheduled_for=utcnow() + timedelta(minutes=1),
+        scheduled_for=utcnow() - timedelta(seconds=1),
     )
     db_session.add(log)
     db_session.commit()
@@ -272,7 +272,7 @@ def test_phase6a_elder_device_blocked_from_notifications_adult_cancel_and_sos_in
         medicine_id=med.id,
         schedule_id=sched.id,
         status=MedicineStatus.PENDING,
-        scheduled_for=utcnow() + timedelta(minutes=2),
+        scheduled_for=utcnow(),
     )
     db_session.add(log2)
     db_session.commit()
