@@ -1450,26 +1450,58 @@ def _process_voice_command_inner(
                 reply_text=render_reply(lang, "next_medicine_scheduled", name=nxt.name, time_str=time_str),
                 action_result={"medicine_name": nxt.name, "time": time_str},
             )
-        # Check enabled schedules in DB if no pending log is open yet
-        next_sched = (
-            db.query(Schedule)
-            .filter(Schedule.elder_id == elder.id, Schedule.enabled.is_(True))
-            .order_by(Schedule.time_of_day.asc())
+        # Check upcoming PENDING/LATER logs (including next-day boundary) before enabled schedules
+        upcoming_log = (
+            db.query(MedicineLog)
+            .filter(
+                MedicineLog.elder_id == elder.id,
+                MedicineLog.status.in_(
+                    [MedicineStatus.PENDING, MedicineStatus.LATER, MedicineStatus.DELAYED]
+                ),
+                MedicineLog.scheduled_for >= utcnow(),
+            )
+            .order_by(MedicineLog.scheduled_for.asc(), MedicineLog.id.asc())
             .first()
         )
-        if next_sched is not None:
-            med_row = db.query(Medicine).filter(Medicine.id == next_sched.medicine_id, Medicine.elder_id == elder.id).first()
+        if upcoming_log is not None:
+            med_row = db.query(Medicine).filter(Medicine.id == upcoming_log.medicine_id, Medicine.elder_id == elder.id).first()
             if med_row is not None:
+                sched_dt = upcoming_log.next_reminder_at or upcoming_log.scheduled_for
+                t_str = format_localized_clock_time(sched_dt, elder.timezone, lang)
                 session.last_referenced_medicine_name = med_row.name
-                session.last_referenced_medicine_time = next_sched.time_of_day
+                session.last_referenced_medicine_time = t_str
                 return _finish(
                     session,
                     intent="NEXT_MEDICINE",
                     category="MEDICINE_CONVERSATION",
                     confidence=effective_conf,
                     lang=lang,
-                    reply_text=render_reply(lang, "next_medicine_scheduled", name=med_row.name, time_str=next_sched.time_of_day),
-                    action_result={"medicine_name": med_row.name, "time": next_sched.time_of_day},
+                    reply_text=render_reply(lang, "next_medicine_scheduled", name=med_row.name, time_str=t_str),
+                    action_result={"medicine_name": med_row.name, "time": t_str},
+                )
+        next_sched = (
+            db.query(Schedule)
+            .filter(
+                Schedule.elder_id == elder.id,
+                Schedule.medicine_id.is_not(None),
+                Schedule.enabled.is_(True),
+            )
+            .order_by(Schedule.scheduled_time.asc())
+            .first()
+        )
+        if next_sched is not None and next_sched.medicine_id is not None:
+            med_row = db.query(Medicine).filter(Medicine.id == next_sched.medicine_id, Medicine.elder_id == elder.id).first()
+            if med_row is not None:
+                session.last_referenced_medicine_name = med_row.name
+                session.last_referenced_medicine_time = next_sched.scheduled_time
+                return _finish(
+                    session,
+                    intent="NEXT_MEDICINE",
+                    category="MEDICINE_CONVERSATION",
+                    confidence=effective_conf,
+                    lang=lang,
+                    reply_text=render_reply(lang, "next_medicine_scheduled", name=med_row.name, time_str=next_sched.scheduled_time),
+                    action_result={"medicine_name": med_row.name, "time": next_sched.scheduled_time},
                 )
         return _finish(
             session,
