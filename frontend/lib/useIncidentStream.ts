@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE, fetchElderIncidents, type ElderIncidentsResponse } from "./api";
 
 export type StreamStatus =
@@ -19,7 +19,7 @@ export interface UseIncidentStreamResult {
 }
 
 /**
- * Subscribes to /stream/{elder_id} via EventSource (SSE) with automatic
+ * Subscribes to /api/stream/{elder_id} via EventSource (SSE) with automatic
  * reconnect on drop and polling fallback so family/elder UI never shows stale data silently.
  */
 export function useIncidentStream(
@@ -31,15 +31,17 @@ export function useIncidentStream(
   const [error, setError] = useState<string | null>(null);
   const retryCountRef = useRef(0);
 
-  const refresh = async () => {
+  const numericId = Number(String(elderId).replace(/\D+/g, "")) || 1;
+
+  const refresh = useCallback(async () => {
     try {
-      const snapshot = await fetchElderIncidents(elderId);
+      const snapshot = await fetchElderIncidents(String(numericId));
       setData(snapshot);
       setError(null);
     } catch (err) {
       setError((err as Error).message);
     }
-  };
+  }, [numericId]);
 
   useEffect(() => {
     if (!enabled || !elderId) return;
@@ -72,7 +74,7 @@ export function useIncidentStream(
         return;
       }
 
-      es = new EventSource(`${API_BASE}/stream/${elderId}`);
+      es = new EventSource(`${API_BASE}/api/stream/${numericId}`);
 
       es.onopen = () => {
         if (cancelled) return;
@@ -80,31 +82,22 @@ export function useIncidentStream(
         setStatus("live");
         setError(null);
         stopPolling();
-        // Ensure full snapshot (including elder/contacts) is loaded
         refresh();
       };
 
-      es.onmessage = (event) => {
+      const handleLiveUpdate = () => {
         if (cancelled) return;
-        try {
-          const parsed = JSON.parse(event.data) as Partial<ElderIncidentsResponse>;
-          setData((prev) => ({
-            elder: parsed.elder ?? prev?.elder ?? {
-              id: elderId,
-              name: "Elder",
-              language: "te",
-              sharing_enabled: true,
-            },
-            contacts: parsed.contacts ?? prev?.contacts,
-            incidents: parsed.incidents ?? prev?.incidents ?? [],
-            schedules: parsed.schedules ?? prev?.schedules ?? [],
-          }));
-          setStatus("live");
-          setError(null);
-        } catch {
-          // Ignore malformed keepalive frames
-        }
+        setStatus("live");
+        setError(null);
+        refresh();
       };
+
+      // Listen to FastAPI named SSE events + default message event
+      es.addEventListener("sos_update", handleLiveUpdate);
+      es.addEventListener("incident_event", handleLiveUpdate);
+      es.addEventListener("medicine_update", handleLiveUpdate);
+      es.addEventListener("checkin_update", handleLiveUpdate);
+      es.onmessage = handleLiveUpdate;
 
       es.onerror = () => {
         if (cancelled) return;
@@ -127,7 +120,7 @@ export function useIncidentStream(
       if (reconnectTimer) clearTimeout(reconnectTimer);
       stopPolling();
     };
-  }, [elderId, enabled]);
+  }, [elderId, numericId, enabled, refresh]);
 
   return {
     data,

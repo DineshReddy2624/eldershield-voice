@@ -3,16 +3,77 @@ import type {
   Contact,
   Elder,
   Incident,
+  IncidentStatus,
   LanguageCode,
   Schedule,
+  VoiceIntent,
   VoiceInterpretResponse,
 } from "./api-types";
+import { getMessages } from "./i18n";
 
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 
-export const API_BASE = USE_MOCKS
-  ? ""
-  : (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000").replace(/\/$/, "");
+// Same-origin /api/* is proxied to NEXT_PUBLIC_API_URL via next.config.ts rewrites (avoids CORS)
+export const API_BASE = "";
+
+function toNumericId(id: string | number): number {
+  const parsed = Number(String(id).replace(/\D+/g, ""));
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
+function mapIncidentStatus(raw: string): IncidentStatus {
+  switch (raw.toUpperCase()) {
+    case "PENDING_CANCEL":
+      return "countdown";
+    case "ESCALATING":
+      return "active";
+    case "ACKNOWLEDGED":
+      return "acknowledged";
+    case "CANCELLED":
+      return "cancelled";
+    case "FAILED_ALL_CONTACTS":
+    case "FAILED":
+      return "failed";
+    default:
+      return (raw.toLowerCase() as IncidentStatus) || "active";
+  }
+}
+
+function mapBackendIncident(raw: Record<string, unknown>): Incident {
+  const rawEvents = Array.isArray(raw.events) ? raw.events : [];
+  return {
+    id: String(raw.id ?? ""),
+    elder_id: String(raw.elder_id ?? "1"),
+    status: mapIncidentStatus(String(raw.status ?? "active")),
+    created_at: String(raw.created_at ?? new Date().toISOString()),
+    acknowledged_by: raw.acknowledged_by ? String(raw.acknowledged_by) : undefined,
+    events: rawEvents.map((ev: Record<string, unknown>, idx) => {
+      const evType = String(ev.event ?? ev.type ?? "contact_alerted");
+      const mappedType: Incident["events"][number]["type"] =
+        evType.includes("RAISED") || evType === "sos_raised"
+          ? "sos_raised"
+          : evType.includes("NO_RESPONSE") || evType === "no_response"
+            ? "no_response"
+            : evType.includes("ACK") || evType === "acknowledged"
+              ? "acknowledged"
+              : evType.includes("CANCEL") || evType === "cancelled"
+                ? "cancelled"
+                : evType.includes("FAIL") || evType === "failed"
+                  ? "failed"
+                  : "contact_alerted";
+
+      return {
+        id: String(ev.id ?? `ev-${idx}`),
+        type: mappedType,
+        message: String(
+          ev.message ?? `${evType} (Level ${ev.level ?? 1} · ${ev.delivery_status ?? "sent"})`
+        ),
+        contact_name: ev.contact_name ? String(ev.contact_name) : undefined,
+        timestamp: String(ev.event_time ?? ev.timestamp ?? new Date().toISOString()),
+      };
+    }),
+  };
+}
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -43,19 +104,34 @@ export interface PairResponse {
   contacts?: Contact[];
 }
 
-export function createElder(payload: {
+export async function createElder(payload: {
   name: string;
   language: LanguageCode;
   sharing_enabled?: boolean;
 }) {
-  return apiFetch<Elder>("/elders", {
+  const raw = await apiFetch<Record<string, unknown>>("/api/elders", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      display_name: payload.name,
+      language: payload.language.toUpperCase(),
+      sharing_enabled: payload.sharing_enabled ?? true,
+    }),
   });
+  return {
+    id: String(raw.id ?? "1"),
+    name: String(raw.display_name ?? raw.name ?? payload.name),
+    language: String(raw.language ?? payload.language).toLowerCase() as LanguageCode,
+    pairing_code: raw.pairing_code ? String(raw.pairing_code) : undefined,
+    sharing_enabled: Boolean(raw.sharing_enabled ?? true),
+  } satisfies Elder;
 }
 
-export function saveElderContacts(elderId: string, contacts: Omit<Contact, "id" | "elder_id">[]) {
-  return apiFetch<{ contacts: Contact[] }>(`/elders/${elderId}/contacts`, {
+export function saveElderContacts(
+  elderId: string,
+  contacts: Omit<Contact, "id" | "elder_id">[]
+) {
+  const numericId = toNumericId(elderId);
+  return apiFetch<{ contacts: Contact[] }>(`/api/elders/${numericId}/contacts`, {
     method: "POST",
     body: JSON.stringify({ contacts }),
   });
@@ -65,81 +141,207 @@ export function createElderSchedule(
   elderId: string,
   payload: { type: "medicine" | "checkin"; label: string; time_of_day: string }
 ) {
-  return apiFetch<Schedule>(`/elders/${elderId}/schedules`, {
+  const numericId = toNumericId(elderId);
+  return apiFetch<Schedule>(`/api/elders/${numericId}/schedules`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      type: payload.type.toUpperCase(),
+      title: payload.label,
+      time_of_day: payload.time_of_day,
+    }),
   });
 }
 
-export function pairElderDevice(code: string) {
-  return apiFetch<PairResponse>("/pair", {
+export async function pairElderDevice(code: string): Promise<PairResponse> {
+  const raw = await apiFetch<Record<string, unknown>>("/api/pair", {
     method: "POST",
     body: JSON.stringify({ code }),
   });
+  const rawElder = (raw.elder ?? {}) as Record<string, unknown>;
+  return {
+    paired: Boolean(raw.paired ?? true),
+    elder: {
+      id: String(rawElder.id ?? "1"),
+      name: String(rawElder.display_name ?? rawElder.name ?? "Elder"),
+      language: String(rawElder.language ?? "te").toLowerCase() as LanguageCode,
+      sharing_enabled: Boolean(rawElder.sharing_enabled ?? true),
+    },
+  };
 }
 
-export function fetchElderIncidents(elderId: string) {
-  return apiFetch<ElderIncidentsResponse>(`/elders/${elderId}/incidents`);
+export async function fetchElderIncidents(
+  elderId: string
+): Promise<ElderIncidentsResponse> {
+  const numericId = toNumericId(elderId);
+  const [rawElder, rawIncidents, rawSchedules] = await Promise.all([
+    apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`),
+    apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/incidents`),
+    apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/schedules`).catch(
+      () => []
+    ),
+  ]);
+
+  return {
+    elder: {
+      id: String(rawElder.id ?? numericId),
+      name: String(rawElder.display_name ?? rawElder.name ?? "Elder"),
+      language: String(rawElder.language ?? "te").toLowerCase() as LanguageCode,
+      sharing_enabled: Boolean(rawElder.sharing_enabled ?? true),
+    },
+    incidents: Array.isArray(rawIncidents)
+      ? rawIncidents.map(mapBackendIncident)
+      : [],
+    schedules: Array.isArray(rawSchedules)
+      ? rawSchedules.map((s) => ({
+          id: String(s.id ?? ""),
+          elder_id: String(s.elder_id ?? numericId),
+          type: String(s.type ?? "medicine").toLowerCase() as "medicine" | "checkin",
+          label: String(s.title ?? s.label ?? "Reminder"),
+          time_of_day: String(s.time_of_day ?? "09:00"),
+          status: String(s.status ?? "pending").toLowerCase() as Schedule["status"],
+        }))
+      : [],
+  };
 }
 
-export function triggerSos(elderId: string, fastDemo = false) {
-  return apiFetch<Incident>("/sos", {
+export async function triggerSos(
+  elderId: string,
+  fastDemo = false
+): Promise<Incident> {
+  const numericId = toNumericId(elderId);
+  const raw = await apiFetch<Record<string, unknown>>("/api/sos/trigger", {
     method: "POST",
-    body: JSON.stringify({ elder_id: elderId, fast_demo: fastDemo }),
+    body: JSON.stringify({
+      elder_id: numericId,
+      source: fastDemo ? "demo" : "button",
+    }),
   });
+  return mapBackendIncident(raw);
 }
 
 export function resetDemoState() {
-  return apiFetch<{ ok: boolean }>("/dev/reset", {
+  return apiFetch<{ ok?: boolean }>("/api/demo/reset", {
     method: "POST",
     body: JSON.stringify({}),
   });
 }
 
 export function cancelSos(incidentId: string) {
-  return apiFetch<{ ok: boolean }>(`/sos/${incidentId}/cancel`, {
+  return apiFetch<Record<string, unknown>>(`/api/sos/${incidentId}/cancel`, {
     method: "POST",
     body: JSON.stringify({}),
   });
 }
 
-export async function interpretVoice(
-  audio: Blob,
-  mimeType: string,
-  language: LanguageCode
-): Promise<VoiceInterpretResponse> {
-  const form = new FormData();
-  form.append("audio", audio, "voice-clip");
-  form.append("mime_type", mimeType);
-  form.append("language", language);
+const URGENT_SOS_KEYWORDS = [
+  "help",
+  "sos",
+  "emergency",
+  "kapadandi",
+  "kaapadandi",
+  "kapad",
+  "కాపాడండి",
+  "సహాయం",
+  "sahayam",
+  "madad",
+  "मदद",
+  "bachao",
+  "बचाओ",
+  "udavi",
+  "உதவி",
+  "காப்பாற்றுங்கள்",
+];
 
-  const res = await fetch(`${API_BASE}/voice/interpret`, {
-    method: "POST",
-    body: form,
-  });
-  if (!res.ok) {
-    throw new Error(`Voice interpret error ${res.status}`);
+function matchesUrgentSosKeyword(transcript: string): boolean {
+  const lower = transcript.toLowerCase();
+  return URGENT_SOS_KEYWORDS.some((kw) => lower.includes(kw));
+}
+
+export async function interpretVoice(
+  _audio: Blob,
+  _mimeType: string,
+  language: LanguageCode,
+  transcript = "help"
+): Promise<VoiceInterpretResponse> {
+  const localeMap: Record<LanguageCode, string> = {
+    te: "te-IN",
+    hi: "hi-IN",
+    ta: "ta-IN",
+    en: "en-IN",
+  };
+  const effectiveTranscript = transcript.trim() || "help";
+  const t = getMessages(language);
+
+  // Fast local keyword check for Telugu/Hindi/Tamil/English urgent help words
+  if (matchesUrgentSosKeyword(effectiveTranscript)) {
+    return {
+      intent: "SOS",
+      confidence: 0.98,
+      reply_text: t.helpSent,
+      reply_audio: null,
+      language,
+    };
   }
-  return (await res.json()) as VoiceInterpretResponse;
+
+  const raw = await apiFetch<{
+    intent: string;
+    confidence: number;
+    spoken_reply_key?: string;
+    reply_text?: string;
+  }>("/api/voice/interpret", {
+    method: "POST",
+    body: JSON.stringify({
+      transcript: effectiveTranscript,
+      locale: localeMap[language] ?? "en-IN",
+      context: "NONE",
+      confidence: 0.9,
+    }),
+  });
+
+  const normalizedIntent: VoiceIntent =
+    raw.intent === "HELP"
+      ? "SOS"
+      : (raw.intent as VoiceIntent);
+
+  const localizedReply =
+    normalizedIntent === "SOS"
+      ? t.helpSent
+      : normalizedIntent === "UNKNOWN"
+        ? t.retry
+        : t.confirmed;
+
+  return {
+    intent: normalizedIntent,
+    confidence: raw.confidence,
+    reply_text: language === "en" ? (raw.reply_text ?? localizedReply) : localizedReply,
+    reply_audio: null,
+    language,
+  };
 }
 
 export function setElderLanguage(elderId: string, language: LanguageCode) {
-  return apiFetch<{ language: LanguageCode }>("/voice/language", {
-    method: "POST",
-    body: JSON.stringify({ elder_id: elderId, language }),
+  const numericId = toNumericId(elderId);
+  return apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`, {
+    method: "PUT",
+    body: JSON.stringify({ language: language.toUpperCase() }),
   });
 }
 
-export function fetchAckDetails(token: string) {
-  return apiFetch<AckDetails>(`/ack/${token}`);
+export async function fetchAckDetails(token: string): Promise<AckDetails> {
+  const raw = await apiFetch<Record<string, unknown>>(`/api/ack/${token}`);
+  return {
+    token,
+    incident_id: String(raw.incident_id ?? ""),
+    elder_name: String(raw.elder_first_name ?? raw.elder_name ?? "Elder"),
+    contact_name: String(raw.contact_name ?? "Family Member"),
+    status: mapIncidentStatus(String(raw.status ?? "acknowledged")),
+    acknowledged_by: raw.acknowledged_by ? String(raw.acknowledged_by) : undefined,
+  };
 }
 
 export function respondToIncident(incidentId: string, contactName: string) {
-  return apiFetch<{ ok: boolean; incident: Incident }>(
-    `/incidents/${incidentId}/respond`,
-    {
-      method: "POST",
-      body: JSON.stringify({ contact_name: contactName }),
-    }
-  );
+  return apiFetch<Record<string, unknown>>(`/api/sos/${incidentId}/acknowledge`, {
+    method: "POST",
+    body: JSON.stringify({ acknowledged_by: contactName }),
+  });
 }

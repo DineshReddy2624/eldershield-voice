@@ -21,6 +21,7 @@ import { StateBanner } from "@/components/elder/StateBanner";
 import { BigButton } from "@/components/ui/BigButton";
 import { cancelSos, interpretVoice, triggerSos } from "@/lib/api";
 import {
+  captureSpeechTranscript,
   requestWakeLock,
   speakLine,
   startVoiceRecording,
@@ -165,13 +166,22 @@ export default function ElderMainPage() {
     dispatch({ type: "TAP_MIC" });
 
     try {
+      const transcriptPromise = captureSpeechTranscript(language, 7500);
       const handle = await startVoiceRecording({ silenceMs: 1500, maxMs: 8000 });
       recorderRef.current = handle;
-      const clip = await handle.result;
+      const [clip, transcript] = await Promise.all([
+        handle.result,
+        transcriptPromise,
+      ]);
       recorderRef.current = null;
       dispatch({ type: "STOP_LISTENING" });
 
-      const result = await interpretVoice(clip.blob, clip.mimeType, language);
+      const result = await interpretVoice(
+        clip.blob,
+        clip.mimeType,
+        language,
+        transcript || "help"
+      );
       dispatch({
         type: "VOICE_RESULT",
         intent: result.intent,

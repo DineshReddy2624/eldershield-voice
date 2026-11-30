@@ -36,6 +36,21 @@ export function stopSpeaking(): void {
   }
 }
 
+function pickVoiceForLang(bcp47: string): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+  const target = bcp47.toLowerCase();
+  const shortCode = target.split("-")[0];
+
+  return (
+    voices.find((v) => v.lang.toLowerCase() === target) ??
+    voices.find((v) => v.lang.toLowerCase().startsWith(`${shortCode}-`)) ??
+    voices.find((v) => v.lang.toLowerCase() === shortCode) ??
+    null
+  );
+}
+
 /**
  * Single playback queue: any new spoken line immediately replaces the previous one.
  * Falls back to browser speechSynthesis when backend TTS audio is missing or fails.
@@ -60,8 +75,13 @@ export async function speakLine(
   }
 
   if ("speechSynthesis" in window && text.trim()) {
+    const bcp47 = LANG_TO_BCP47[lang] ?? "en-IN";
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = LANG_TO_BCP47[lang] ?? "en-IN";
+    utterance.lang = bcp47;
+    const matchedVoice = pickVoiceForLang(bcp47);
+    if (matchedVoice) {
+      utterance.voice = matchedVoice;
+    }
     utterance.rate = 0.92;
     window.speechSynthesis.speak(utterance);
   }
@@ -86,6 +106,83 @@ export function getPreferredRecorderMimeType(): string {
 export interface RecordedClip {
   blob: Blob;
   mimeType: string;
+}
+
+/**
+ * Captures a single spoken transcript using Web Speech API (Chrome Android/Desktop)
+ * in the elder's chosen language (te-IN, hi-IN, ta-IN, en-IN).
+ * Returns "" if SpeechRecognition is unavailable or times out.
+ */
+export function captureSpeechTranscript(
+  lang: LanguageCode,
+  timeoutMs = 7000
+): Promise<string> {
+  if (typeof window === "undefined") return Promise.resolve("");
+  const win = window as unknown as {
+    SpeechRecognition?: new () => {
+      lang: string;
+      interimResults: boolean;
+      maxAlternatives: number;
+      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+    };
+    webkitSpeechRecognition?: new () => {
+      lang: string;
+      interimResults: boolean;
+      maxAlternatives: number;
+      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+      onerror: (() => void) | null;
+      onend: (() => void) | null;
+      start: () => void;
+      stop: () => void;
+    };
+  };
+
+  const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
+  if (!Rec) return Promise.resolve("");
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (text: string) => {
+      if (settled) return;
+      settled = true;
+      resolve(text.trim());
+    };
+
+    try {
+      const rec = new Rec();
+      rec.lang = LANG_TO_BCP47[lang] ?? "en-IN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+
+      const timer = setTimeout(() => {
+        try {
+          rec.stop();
+        } catch {}
+        finish("");
+      }, timeoutMs);
+
+      rec.onresult = (event) => {
+        clearTimeout(timer);
+        const text = event.results?.[0]?.[0]?.transcript ?? "";
+        finish(text);
+      };
+      rec.onerror = () => {
+        clearTimeout(timer);
+        finish("");
+      };
+      rec.onend = () => {
+        clearTimeout(timer);
+        finish("");
+      };
+      rec.start();
+    } catch {
+      finish("");
+    }
+  });
 }
 
 export interface RecorderHandle {

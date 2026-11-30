@@ -5,6 +5,8 @@ import { useState } from "react";
 import {
   Bell,
   ExternalLink,
+  HandHeart,
+  PhoneCall,
   RefreshCw,
   RotateCcw,
   Settings,
@@ -16,8 +18,9 @@ import {
 } from "lucide-react";
 import { StatusCard } from "@/components/family/StatusCard";
 import { Timeline } from "@/components/family/Timeline";
+import { BigButton } from "@/components/ui/BigButton";
 import { Toast } from "@/components/ui/Toast";
-import { createElder, resetDemoState } from "@/lib/api";
+import { createElder, resetDemoState, respondToIncident } from "@/lib/api";
 import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
 import { useElderStore } from "@/lib/store";
 import { useIncidentStream } from "@/lib/useIncidentStream";
@@ -31,11 +34,26 @@ export default function FamilyDashboardPage() {
   const [pushMessage, setPushMessage] = useState<string | null>(null);
   const [togglingShare, setTogglingShare] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [acknowledging, setAcknowledging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const iosWarning = isIosNonStandalone();
 
   const latestIncident = data?.incidents[0];
+  const hasUrgentSos =
+    latestIncident?.status === "active" || latestIncident?.status === "countdown";
   const sharingEnabled = data?.elder.sharing_enabled ?? true;
+
+  async function handleUrgentAck() {
+    if (!latestIncident) return;
+    setAcknowledging(true);
+    try {
+      await respondToIncident(latestIncident.id, "Family Member");
+      await refresh();
+      setToast("Acknowledged: Elder has been notified that you are on it.");
+    } finally {
+      setAcknowledging(false);
+    }
+  }
 
   async function handleResetDemo() {
     setResetting(true);
@@ -182,6 +200,38 @@ export default function FamilyDashboardPage() {
         <p className="rounded-xl bg-[var(--color-warn-bg)] p-4 font-bold text-[var(--color-warn)]">
           Connection issue: {error}
         </p>
+      )}
+
+      {hasUrgentSos && latestIncident && (
+        <section
+          aria-live="assertive"
+          className="flex flex-col gap-4 rounded-2xl border-4 border-[var(--color-sos)] bg-[var(--color-surface)] p-5 shadow-md"
+        >
+          <div>
+            <p className="text-sm font-extrabold uppercase tracking-wide text-[var(--color-sos)]">
+              Urgent Contact Needed
+            </p>
+            <h2 className="text-2xl font-extrabold">
+              {data?.elder.name ?? "Elder"} asked for help
+            </h2>
+          </div>
+
+          <BigButton
+            icon={<HandHeart className="h-8 w-8" />}
+            label={acknowledging ? "Confirming..." : "I am on it (Acknowledge)"}
+            variant="sos"
+            disabled={acknowledging}
+            onClick={handleUrgentAck}
+          />
+
+          <a
+            href="tel:112"
+            className="flex min-h-[56px] items-center justify-center gap-2 rounded-xl border-2 border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-3 text-lg font-bold"
+          >
+            <PhoneCall className="h-5 w-5" aria-hidden="true" />
+            <span>Call 112</span>
+          </a>
+        </section>
       )}
 
       {latestIncident && (

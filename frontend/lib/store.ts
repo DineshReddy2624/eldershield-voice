@@ -19,7 +19,7 @@ interface ElderStore {
 export const useElderStore = create<ElderStore>()(
   persist(
     (set) => ({
-      elderId: "elder-1",
+      elderId: "1",
       elderName: "Lakshmi Devi",
       language: "te",
       audioUnlocked: false,

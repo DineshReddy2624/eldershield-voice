@@ -11,22 +11,22 @@ export default function DevIncidentsPage() {
   const setDemoMode = useElderStore((s) => s.setDemoMode);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ["dev-incidents", "elder-1"],
-    queryFn: () => fetchElderIncidents("elder-1"),
+    queryKey: ["dev-incidents", "1"],
+    queryFn: () => fetchElderIncidents("1"),
     refetchInterval: 2000,
   });
 
   const sosMutation = useMutation({
-    mutationFn: () => triggerSos("elder-1", demoMode),
+    mutationFn: () => triggerSos("1", demoMode),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["dev-incidents", "elder-1"] });
+      queryClient.invalidateQueries({ queryKey: ["dev-incidents", "1"] });
     },
   });
 
   const resetMutation = useMutation({
     mutationFn: () => resetDemoState(),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["dev-incidents", "elder-1"] });
+      queryClient.invalidateQueries({ queryKey: ["dev-incidents", "1"] });
     },
   });
 
