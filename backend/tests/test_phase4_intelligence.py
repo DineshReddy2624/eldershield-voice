@@ -67,12 +67,12 @@ def test_telugu_medicine_taken_later_help_and_context_flows(
     assert log1.status == MedicineStatus.TAKEN
     assert log1.response_method == "voice"
 
-    # 2. Telugu LATER ('ఇంకా తీసుకోలేదు')
+    # 2. Telugu LATER ('తర్వాత గుర్తు చేయి')
     clear_all_voice_sessions()
     _, log2 = _seed_pending_med(db_session, 1)
     later_res = client_no_scheduler.post(
         "/api/voice/command",
-        json={"transcript": "ఇంకా తీసుకోలేదు", "locale": "te-IN"},
+        json={"transcript": "తర్వాత గుర్తు చేయి", "locale": "te-IN"},
     )
     assert later_res.status_code == 200
     assert later_res.json()["intent"] == "LATER"

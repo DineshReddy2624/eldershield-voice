@@ -100,10 +100,10 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         name="CONFIRM_NO",
         requires_confirmation=False,
         phrases={
-            "en": ("no", "nope", "don't", "do not", "not yet", "haven't", "did not", "ledu", "kaadu", "nahi", "illai"),
-            "te": ("కాదు", "లేదు", "వద్దు", "వేసుకోలేదు"),
-            "hi": ("नहीं", "नही", "मत करो", "नहीं ली"),
-            "ta": ("இல்லை", "வேண்டாம்", "எடுக்கவில்லை"),
+            "en": ("no", "nope", "don't", "do not", "haven't", "did not", "ledu", "kaadu", "nahi", "illai"),
+            "te": ("కాదు", "లేదు", "వద్దు"),
+            "hi": ("नहीं", "नही", "मत करो"),
+            "ta": ("இல்லை", "வேண்டாம்"),
         },
     ),
     # Help / General assistance
@@ -114,10 +114,28 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
             "en": ("help me", "i need help", "i need assistance", "help", "feeling unwell", "not feeling well"),
             "te": ("నాకు సహాయం కావాలి", "సహాయం", "బాగోలేదు", "నాకు బాగోలేదు"),
             "hi": ("मुझे मदद चाहिए", "मदद", "तबीयत ठीक नहीं", "मैं ठीक नहीं हूँ"),
-            "ta": ("எனக்கு உதவி வேண்டும்", "உதவி", "உடம்பு சரியில்லை"),
+            "ta": ("எனக்கு உதவி வேண்டும்", "உதவி செய்யுங்கள்", "உதவி", "உடம்பு சரியில்லை"),
         },
     ),
     # Medicine management
+    IntentDefinition(
+        name="NOT_TAKEN",
+        requires_confirmation=False,
+        phrases={
+            "en": (
+                "i haven't taken",
+                "have not taken",
+                "haven't taken",
+                "did not take",
+                "didn't take",
+                "not taken",
+                "not yet",
+            ),
+            "te": ("ఇంకా తీసుకోలేదు", "తీసుకోలేదు", "వేసుకోలేదు"),
+            "hi": ("अभी नहीं ली", "नहीं ली", "दवा नहीं ली", "अभी नहीं खाई"),
+            "ta": ("இன்னும் எடுக்கவில்லை", "எடுக்கவில்லை", "சாப்பிடவில்லை"),
+        },
+    ),
     IntentDefinition(
         name="TAKEN",
         requires_confirmation=True,
@@ -125,7 +143,7 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
             "en": ("i have taken", "i already took", "i took my medicine", "took medicine", "medicine taken", "taken it", "i took", "taken"),
             "te": ("నేను మందులు వేసుకున్నాను", "మందు వేసుకున్నాను", "అవును, తీసుకున్నాను", "వేసుకున్నాను", "తీసుకున్నాను"),
             "hi": ("मैंने दवा ले ली", "दवा ले ली", "खा ली"),
-            "ta": ("நான் மருந்து எடுத்துவிட்டேன்", "மருந்து சாப்பிட்டேன்", "எடுத்துவிட்டேன்"),
+            "ta": ("நான் மருந்து எடுத்துவிட்டேன்", "மருந்து சாப்பிட்டேன்", "எடுத்துவிட்டேன்", "சாப்பிட்டேன்"),
         },
     ),
     IntentDefinition(
@@ -133,9 +151,9 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         requires_confirmation=False,
         phrases={
             "en": ("remind me later", "later", "in 15 minutes", "snooze", "after some time"),
-            "te": ("తర్వాత గుర్తు చేయి", "ఇంకా తీసుకోలేదు", "తర్వాత", "కాసేపు ఆగి"),
+            "te": ("తర్వాత గుర్తు చేయి", "తర్వాత తీసుకుంటాను", "కాసేపు ఆగి గుర్తు చేయి", "తర్వాత", "కాసేపు ఆగి"),
             "hi": ("बाद में याद दिलाओ", "बाद में", "थोड़ी देर बाद"),
-            "ta": ("பிறகு நினைவூட்டு", "பிறகு", "கொஞ்ச நேரம் கழித்து"),
+            "ta": ("பிறகு நினைவூட்டு", "கொஞ்ச நேரம் கழித்து", "பிறகு"),
         },
     ),
     IntentDefinition(
@@ -179,9 +197,9 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         requires_confirmation=False,
         phrases={
             "en": ("i am fine", "i am safe", "i am okay", "i am ok", "i am good", "feeling fine", "safe"),
-            "te": ("నేను బాగున్నాను", "నేను క్షేమంగా ఉన్నాను", "బాగున్నాను"),
+            "te": ("నేను బాగున్నాను", "నేను క్షేమంగా ఉన్నాను", "క్షేమంగా ఉన్నాను", "బాగున్నాను"),
             "hi": ("मैं ठीक हूँ", "मैं सुरक्षित हूँ", "ठीक हूँ"),
-            "ta": ("நான் நலமாக இருக்கிறேன்", "நான் பாதுகாப்பாக இருக்கிறேன்", "நலமாக இருக்கிறேன்"),
+            "ta": ("நான் நலமாக இருக்கிறேன்", "நான் பாதுகாப்பாக இருக்கிறேன்", "பாதுகாப்பாக இருக்கிறேன்", "நலமாக இருக்கிறேன்"),
         },
     ),
     # Contacts & Schedules
@@ -189,10 +207,10 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         name="CONTACT_INFO",
         requires_confirmation=False,
         phrases={
-            "en": ("emergency contact", "family contact", "contact my family", "who is my contact", "family status"),
-            "te": ("కుటుంబ నంబర్", "ఎమర్జెన్సీ కాంటాక్ట్", "కుటుంబ సభ్యులు"),
-            "hi": ("परिवार का नंबर", "आपातकालीन संपर्क", "परिवार से बात"),
-            "ta": ("குடும்ப எண்", "அவசர தொடர்பு"),
+            "en": ("emergency contact", "family contact", "contact my family", "who is my contact", "who should i call", "show family phone", "family status"),
+            "te": ("కుటుంబ సంప్రదింపు నంబర్", "కుటుంబ నంబర్", "సంప్రదింపు నంబర్", "అత్యవసర నంబర్", "కుటుంబానికి ఫోన్", "ఎమర్జెన్సీ కాంటాక్ట్", "కుటుంబ సభ్యులు"),
+            "hi": ("परिवार का नंबर", "आपातकालीन संपर्क", "आपातकालीन नंबर", "परिवार को फोन नंबर", "परिवार से बात"),
+            "ta": ("குடும்ப எண்", "அவசர தொடர்பு", "குடும்பத் தொடர்பு"),
         },
     ),
     IntentDefinition(
@@ -290,6 +308,7 @@ def match_intent(transcript: str, locale: str, base_confidence: float = 1.0) -> 
 
     best_intent: Optional[IntentDefinition] = None
     best_phrase_len = 0
+    matched_spans: List[Tuple[str, int, int]] = []
 
     for definition in INTENT_REGISTRY:
         # Search selected language first, then fallback across all languages
@@ -299,17 +318,35 @@ def match_intent(transcript: str, locale: str, base_confidence: float = 1.0) -> 
                 candidates.extend(phrases)
 
         for phrase in candidates:
-            matched = (
-                bool(re.search(rf"\b{re.escape(phrase)}\b", normalized))
-                if phrase.isascii()
-                else phrase in normalized
-            )
-            if matched and len(phrase) > best_phrase_len:
-                best_intent = definition
-                best_phrase_len = len(phrase)
+            if phrase.isascii():
+                m = re.search(rf"\b{re.escape(phrase)}\b", normalized)
+                span = (m.start(), m.end()) if m else None
+            else:
+                idx = normalized.find(phrase)
+                span = (idx, idx + len(phrase)) if idx != -1 else None
+
+            if span is not None:
+                matched_spans.append((definition.name, span[0], span[1]))
+                if len(phrase) > best_phrase_len:
+                    best_intent = definition
+                    best_phrase_len = len(phrase)
 
     if best_intent is None:
         return MatchedIntent(intent="UNKNOWN", confidence=base_confidence, spoken_reply_key="voice.unknown")
+
+    # Detect contradictory positive + negative spans in the same utterance (ignoring substring overlaps)
+    neg_spans = [(s, e) for name, s, e in matched_spans if name in ("NOT_TAKEN", "CONFIRM_NO")]
+    pos_spans = [(s, e) for name, s, e in matched_spans if name in ("TAKEN", "CONFIRM_YES")]
+    has_non_overlapping_pos = any(
+        all(pe <= ns or ps >= ne for ns, ne in neg_spans)
+        for ps, pe in pos_spans
+    )
+    if neg_spans and has_non_overlapping_pos and best_intent.name in ("TAKEN", "NOT_TAKEN", "CONFIRM_YES", "CONFIRM_NO"):
+        return MatchedIntent(
+            intent="AMBIGUOUS",
+            confidence=0.45,
+            spoken_reply_key="voice.ambiguous",
+        )
 
     entities: Dict[str, str] = {}
     if best_intent.name == "CHANGE_LANGUAGE":

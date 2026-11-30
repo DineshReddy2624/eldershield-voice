@@ -178,7 +178,7 @@ def process_voice_command(
     effective_conf = min(payload.confidence, matched.confidence)
     intent = matched.intent
 
-    if effective_conf < settings.voice_confidence_threshold:
+    if effective_conf < settings.voice_confidence_threshold and intent != "AMBIGUOUS":
         intent = "UNKNOWN"
 
     # If deterministic rules returned UNKNOWN, consult local Ollama Intelligence Engine
@@ -195,8 +195,21 @@ def process_voice_command(
             and proposal["intent"] != "UNKNOWN"
             and proposal["confidence"] >= settings.voice_confidence_threshold
         ):
-            intent = proposal["intent"]
-            effective_conf = min(payload.confidence, proposal["confidence"])
+            # Never allow low-confidence LLM proposal to trigger TAKEN/CONFIRM_YES
+            if proposal["intent"] in ("TAKEN", "CONFIRM_YES") and proposal["confidence"] < 0.85:
+                intent = "AMBIGUOUS"
+            else:
+                intent = proposal["intent"]
+                effective_conf = min(payload.confidence, proposal["confidence"])
+
+    if intent == "AMBIGUOUS":
+        return _finish(
+            session,
+            intent="AMBIGUOUS",
+            confidence=effective_conf,
+            lang=lang,
+            reply_text=render_reply(lang, "ambiguous_clarify"),
+        )
 
     # Handle disambiguation follow-up if user names a medicine
     if session.state == "DISAMBIGUATE_MEDICINE":
@@ -382,6 +395,32 @@ def process_voice_command(
             confidence=effective_conf,
             lang=lang,
             reply_text=render_reply(lang, "medicine_taken_confirm", name=chosen.name),
+        )
+
+    if intent == "NOT_TAKEN":
+        pending = _pending_medicines(elder, db)
+        target = next(
+            (m for m in pending if m.active_log_id == session.pending_medicine_log_id),
+            pending[0] if pending else None,
+        )
+        if target is None or target.active_log_id is None:
+            return _finish(
+                session,
+                intent="NOT_TAKEN",
+                confidence=effective_conf,
+                lang=lang,
+                reply_text=render_reply(lang, "medicine_none"),
+            )
+        session.state = "IDLE"
+        session.pending_action = None
+        session.pending_medicine_log_id = target.active_log_id
+        session.pending_medicine_name = target.name
+        return _finish(
+            session,
+            intent="NOT_TAKEN",
+            confidence=effective_conf,
+            lang=lang,
+            reply_text=render_reply(lang, "not_taken_prompt", name=target.name),
         )
 
     if intent in ("LATER", "CONFIRM_NO"):

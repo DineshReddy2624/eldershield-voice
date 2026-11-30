@@ -20,9 +20,15 @@ class ControllableClock:
     """Deterministic UTC clock fixture for time-driven workflow tests without sleeping."""
 
     def __init__(self, initial: Optional[datetime] = None) -> None:
-        self.current: datetime = initial or datetime(
-            2026, 11, 29, 3, 0, 0, tzinfo=timezone.utc
-        )
+        if initial is not None:
+            self.current = initial
+        else:
+            now_ist_date = datetime.now(timezone.utc).astimezone(
+                __import__("zoneinfo").ZoneInfo("Asia/Kolkata")
+            ).date()
+            from app.core.time import combine_local_slot_to_utc
+
+            self.current = combine_local_slot_to_utc(now_ist_date, "08:30", "Asia/Kolkata")
 
     def now(self) -> datetime:
         return self.current

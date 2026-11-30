@@ -153,8 +153,11 @@ def test_controllable_clock_end_to_end_workflows_without_sleeping(
     seeded_schedules,
     short_timing_settings: Settings,
     clock,
+    monkeypatch,
 ) -> None:
     """Using ControllableClock and short_timing_settings drives SOS, medicine, and check-in end to end."""
+    monkeypatch.setattr("app.services.medicine_service.utcnow", clock.now)
+    monkeypatch.setattr("app.services.checkin_service.utcnow", clock.now)
     assert len(seeded_schedules) == 2
 
     # 1. SOS 1 -> 2 -> 3 -> FAILED using controllable clock

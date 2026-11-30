@@ -46,6 +46,8 @@ def test_medicine_taken_and_double_taken_idempotent(
     published = _capture_events(monkeypatch)
     settings = Settings(_env_file=None, medicine_no_response_sec=20)
     due_time = datetime(2026, 11, 29, 3, 0, 0, tzinfo=timezone.utc)  # 08:30 IST (after 08:00 slot)
+    monkeypatch.setattr("app.core.time.utcnow", lambda: due_time)
+    monkeypatch.setattr("app.services.medicine_service.utcnow", lambda: due_time)
 
     created_ids = medicine_service.tick(db=db_session, now=due_time, settings=settings)
     assert len(created_ids) == 1
@@ -207,6 +209,8 @@ def test_checkin_safe_idempotent_reminders_and_unconfirmed_wording(
     )
     # 09:00 IST = 03:30 UTC
     t0 = datetime(2026, 11, 29, 3, 30, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.core.time.utcnow", lambda: t0)
+    monkeypatch.setattr("app.services.checkin_service.utcnow", lambda: t0)
 
     created = checkin_service.tick(db=db_session, now=t0, settings=settings)
     assert len(created) == 1
