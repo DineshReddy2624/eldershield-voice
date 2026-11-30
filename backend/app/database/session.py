@@ -88,19 +88,42 @@ def _build_sqlite_engine(sqlite_path: str) -> Engine:
 
 
 def _build_postgres_engine(pg_url: str) -> Engine:
-    """Create a PostgreSQL SQLAlchemy engine and verify connectivity."""
+    """Create a PostgreSQL SQLAlchemy engine with conservative pooling and verify connectivity."""
+    import time
+    from sqlalchemy.exc import OperationalError
+
     normalized_url = normalize_postgres_url(pg_url)
     connect_args = build_postgres_connect_args(normalized_url)
 
     pg_engine = create_engine(
         normalized_url,
+        pool_size=3,
+        max_overflow=2,
+        pool_timeout=15,
         pool_pre_ping=True,
         pool_recycle=300,
         connect_args=connect_args,
         future=True,
     )
-    with pg_engine.connect() as conn:
-        conn.execute(text("SELECT 1"))
+    last_exc: Exception | None = None
+    for attempt in range(4):
+        try:
+            with pg_engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return pg_engine
+        except OperationalError as exc:
+            last_exc = exc
+            msg = str(exc).lower()
+            if ("max clients reached" in msg or "emaxconnsession" in msg) and attempt < 3:
+                logger.warning(
+                    "Supabase pooler busy (attempt %s/4); retrying in 2s...",
+                    attempt + 1,
+                )
+                time.sleep(2)
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
     return pg_engine
 
 
