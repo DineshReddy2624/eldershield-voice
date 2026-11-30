@@ -349,13 +349,55 @@ export async function fetchElderIncidents(
   elderId: string
 ): Promise<ElderIncidentsResponse> {
   const numericId = toNumericId(elderId);
-  const [rawElder, rawIncidents, rawSchedules] = await Promise.all([
-    apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`),
-    apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/incidents`),
-    apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/schedules`).catch(
-      () => []
-    ),
-  ]);
+  const [rawElder, rawIncidents, rawSchedules, rawMeds, rawCheckin] =
+    await Promise.all([
+      apiFetch<Record<string, unknown>>(`/api/elders/${numericId}`),
+      apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/incidents`),
+      apiFetch<Record<string, unknown>[]>(`/api/elders/${numericId}/schedules`).catch(
+        () => []
+      ),
+      apiFetch<{ items?: Array<Record<string, unknown>> }>(
+        `/api/medicines?elder_id=${numericId}`
+      ).catch(() => ({ items: [] })),
+      apiFetch<Record<string, unknown>>(
+        `/api/checkin/status?elder_id=${numericId}`
+      ).catch(() => null),
+    ]);
+
+  const schedules: Schedule[] = Array.isArray(rawSchedules)
+    ? rawSchedules.map((s) => {
+        const kind = String(s.kind ?? s.type ?? "medicine").toLowerCase() as
+          | "medicine"
+          | "checkin";
+        let status = String(s.status ?? "pending").toLowerCase() as Schedule["status"];
+        let label = String(
+          s.title ??
+            s.label ??
+            (kind === "checkin" ? "Daily Safety Check-in" : "Medicine Reminder")
+        );
+
+        if (kind === "checkin" && rawCheckin?.status) {
+          status = String(rawCheckin.status).toLowerCase() as Schedule["status"];
+        } else if (kind === "medicine" && Array.isArray(rawMeds?.items)) {
+          const matched = rawMeds.items.find(
+            (m) => Number(m.id) === Number(s.medicine_id)
+          );
+          if (matched?.name) label = String(matched.name);
+          if (matched?.today_status) {
+            status = String(matched.today_status).toLowerCase() as Schedule["status"];
+          }
+        }
+
+        return {
+          id: String(s.id ?? ""),
+          elder_id: String(s.elder_id ?? numericId),
+          type: kind,
+          label,
+          time_of_day: String(s.scheduled_time ?? s.time_of_day ?? "09:00"),
+          status,
+        };
+      })
+    : [];
 
   return {
     elder: {
@@ -368,22 +410,7 @@ export async function fetchElderIncidents(
     incidents: Array.isArray(rawIncidents)
       ? rawIncidents.map(mapBackendIncident)
       : [],
-    schedules: Array.isArray(rawSchedules)
-      ? rawSchedules.map((s) => ({
-          id: String(s.id ?? ""),
-          elder_id: String(s.elder_id ?? numericId),
-          type: String(s.kind ?? s.type ?? "medicine").toLowerCase() as "medicine" | "checkin",
-          label: String(
-            s.title ??
-              s.label ??
-              (String(s.kind ?? "").toUpperCase() === "CHECKIN"
-                ? "Daily Safety Check-in"
-                : "Medicine Reminder")
-          ),
-          time_of_day: String(s.scheduled_time ?? s.time_of_day ?? "09:00"),
-          status: String(s.status ?? "pending").toLowerCase() as Schedule["status"],
-        }))
-      : [],
+    schedules,
   };
 }
 
@@ -529,6 +556,43 @@ export async function fetchAckDetails(token: string): Promise<AckDetails> {
     status: mapIncidentStatus(String(raw.status ?? "acknowledged")),
     acknowledged_by: raw.acknowledged_by ? String(raw.acknowledged_by) : undefined,
   };
+}
+
+export async function respondCheckin(elderId: string) {
+  const numericId = toNumericId(elderId);
+  return apiFetch<Record<string, unknown>>("/api/checkin/respond", {
+    method: "POST",
+    body: JSON.stringify({ elder_id: numericId, action: "SAFE" }),
+  });
+}
+
+export async function respondMedicine(
+  elderId: string,
+  action: "TAKEN" | "LATER",
+  logId?: string | number | null
+) {
+  const numericId = toNumericId(elderId);
+  let targetLogId = logId ? Number(logId) : 0;
+
+  if (!targetLogId) {
+    const medList = await apiFetch<{
+      items?: Array<{ id?: number; active_log_id?: number | null }>;
+    }>(`/api/medicines?elder_id=${numericId}`).catch(() => ({ items: [] }));
+    const active = medList.items?.find((m) => m.active_log_id);
+    targetLogId = Number(active?.active_log_id ?? 0);
+  }
+
+  if (!targetLogId) {
+    return null;
+  }
+
+  return apiFetch<Record<string, unknown>>(
+    `/api/medicines/${targetLogId}/respond`,
+    {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }
+  );
 }
 
 export function respondToIncident(incidentId: string, contactName: string) {

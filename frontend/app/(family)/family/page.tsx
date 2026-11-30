@@ -27,6 +27,7 @@ import {
   resetDemoState,
   respondToIncident,
   updateElder,
+  USE_MOCKS,
 } from "@/lib/api";
 import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
 import { useAuthStore, useElderStore } from "@/lib/store";
@@ -161,13 +162,15 @@ export default function FamilyDashboardPage() {
             <Settings className="h-4 w-4" aria-hidden="true" />
             <span>Setup</span>
           </Link>
-          <Link
-            href="/ack/demo-token"
-            className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--color-primary)] px-3 py-2 text-sm font-bold text-white"
-          >
-            <ExternalLink className="h-4 w-4" aria-hidden="true" />
-            <span>Ack Link</span>
-          </Link>
+          {USE_MOCKS && (
+            <Link
+              href="/ack/demo-token"
+              className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--color-primary)] px-3 py-2 text-sm font-bold text-white"
+            >
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+              <span>Ack Link</span>
+            </Link>
+          )}
           <button
             type="button"
             role="switch"

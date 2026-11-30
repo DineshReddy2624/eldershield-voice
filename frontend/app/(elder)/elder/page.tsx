@@ -28,6 +28,8 @@ import {
   fetchElderContacts,
   interpretVoice,
   pairElderDevice,
+  respondCheckin,
+  respondMedicine,
   triggerSos,
   type VoicePromptContext,
 } from "@/lib/api";
@@ -240,6 +242,11 @@ export default function ElderMainPage() {
         transcript || "help",
         voiceCtx
       );
+      if (result.intent === "TAKEN" || result.intent === "LATER") {
+        respondMedicine(elderId, result.intent).catch(() => {});
+      } else if (result.intent === "SAFE") {
+        respondCheckin(elderId).catch(() => {});
+      }
       dispatch({
         type: "VOICE_RESULT",
         intent: result.intent,
@@ -543,10 +550,12 @@ export default function ElderMainPage() {
           takenText={t.taken}
           laterText={t.later}
           onTaken={() => {
+            respondMedicine(elderId, "TAKEN").catch(() => {});
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
             speakLine(t.confirmed, null, language);
           }}
           onLater={() => {
+            respondMedicine(elderId, "LATER").catch(() => {});
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
             speakLine(t.confirmed, null, language);
           }}
@@ -559,6 +568,7 @@ export default function ElderMainPage() {
           label={t.safe}
           variant="safe"
           onClick={() => {
+            respondCheckin(elderId).catch(() => {});
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
             speakLine(t.confirmed, null, language);
           }}
