@@ -297,6 +297,33 @@ def _ensure_user_auth_columns(target_engine: Engine | None = None) -> None:
         },
     )
 
+    _add_missing_columns(
+        active_engine,
+        inspector,
+        "schedules",
+        {
+            "recurrence_type": "VARCHAR(24) NOT NULL DEFAULT 'DAILY'",
+            "start_date": "DATE",
+            "end_date": "DATE",
+            "notes": "TEXT",
+            "completed_at": "TIMESTAMP",
+        },
+    )
+
+    _add_missing_columns(
+        active_engine,
+        inspector,
+        "medicine_logs",
+        {
+            "attempt_count": "INTEGER NOT NULL DEFAULT 1",
+            "missed_count": "INTEGER NOT NULL DEFAULT 0",
+            "last_attempt_at": "TIMESTAMP",
+            "displayed_at": "TIMESTAMP",
+            "acknowledged_at": "TIMESTAMP",
+            "delivery_event_id": "VARCHAR(80)",
+        },
+    )
+
 
 def init_db(
     target_engine: Engine | None = None,

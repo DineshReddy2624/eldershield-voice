@@ -45,3 +45,10 @@ class CheckinStatus(str, Enum):
     PENDING = "PENDING"
     SAFE = "SAFE"
     UNCONFIRMED = "UNCONFIRMED"
+
+
+class RecurrenceType(str, Enum):
+    """Recurrence pattern for medicine schedules."""
+
+    DAILY = "DAILY"
+    DATE_RANGE = "DATE_RANGE"

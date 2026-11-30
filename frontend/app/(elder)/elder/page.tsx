@@ -6,6 +6,7 @@ import {
   Check,
   Languages,
   Link2,
+  LogOut,
   Menu,
   Mic,
   MicOff,
@@ -22,11 +23,14 @@ import { MedicineCard } from "@/components/elder/MedicineCard";
 import { MicButton } from "@/components/elder/MicButton";
 import { SosButton } from "@/components/elder/SosButton";
 import { StateBanner } from "@/components/elder/StateBanner";
+import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { BigButton } from "@/components/ui/BigButton";
 import {
   cancelSos,
   fetchElderContacts,
+  fetchElderDeviceSession,
   fetchElderMedicines,
+  logoutElderDevice,
   interpretVoice,
   pairElderDevice,
   respondCheckin,
@@ -85,6 +89,18 @@ export default function ElderMainPage() {
   useEffect(() => {
     dispatch({ type: "SET_LANGUAGE", language });
   }, [language]);
+
+  // Restore permanent device pairing from HTTP-only cookie if local store is empty
+  useEffect(() => {
+    if (paired && elderId) return;
+    fetchElderDeviceSession()
+      .then((sess) => {
+        if (sess?.elder_id) {
+          setElder(String(sess.elder_id), sess.elder_name, sess.language, true);
+        }
+      })
+      .catch(() => {});
+  }, [paired, elderId, setElder]);
 
   // Load priority emergency contacts and medicines once paired
   useEffect(() => {
@@ -176,11 +192,18 @@ export default function ElderMainPage() {
     }
   }, [ctx.state, ctx.countdown, elderId, demoMode, contacts, language, t]);
 
-  // Live SSE stream (with polling fallback) while SOS is active
-  const { data: streamData } = useIncidentStream(
+  // Live SSE stream (with polling fallback) for SOS and medicine/check-in updates
+  const { data: streamData, lastEventAt } = useIncidentStream(
     elderId,
-    ctx.state === "sos_active" && Boolean(ctx.incidentId)
+    Boolean((paired || deviceToken || demoMode) && elderId)
   );
+
+  useEffect(() => {
+    if (!paired || !elderId || !lastEventAt) return;
+    fetchElderMedicines(elderId)
+      .then((items) => setMedicines(items))
+      .catch(() => {});
+  }, [paired, elderId, lastEventAt]);
 
   useEffect(() => {
     if (ctx.state !== "sos_active" || !ctx.incidentId || !streamData) return;
@@ -491,14 +514,15 @@ export default function ElderMainPage() {
             </Link>
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 setMenuOpen(false);
+                await logoutElderDevice().catch(() => {});
                 unpair();
               }}
-              className="flex min-h-[56px] items-center gap-3 rounded-xl border-2 border-[var(--color-border)] px-4 text-xl font-bold"
+              className="flex min-h-[56px] items-center gap-3 rounded-xl border-2 border-[var(--color-danger)] px-4 text-xl font-bold text-[var(--color-danger)]"
             >
-              <Unlink className="h-6 w-6" aria-hidden="true" />
-              <span>Change Pairing Code</span>
+              <LogOut className="h-6 w-6" aria-hidden="true" />
+              <span>Logout</span>
             </button>
           </nav>
         )}
@@ -612,14 +636,16 @@ export default function ElderMainPage() {
         <div className="flex flex-col gap-4">
           <SosButton label={t.sos} onPress={handleSosPress} />
 
-          {micPermission === "granted" && (
-            <MicButton
-              label={ctx.state === "listening" ? t.listening : t.speak}
-              isListening={ctx.state === "listening"}
-              disabled={ctx.state === "processing"}
-              onPress={handleMicPress}
-            />
-          )}
+          <VoiceAssistant
+            elderNumericId={Number(elderId.replace(/\D/g, "") || "1")}
+            onActionCompleted={(res) => {
+              if (res.intent === "TAKEN" || res.intent === "LATER" || res.intent === "SAFE") {
+                dispatch({ type: "CONFIRM_ACTION", replyText: res.reply_text });
+              } else if (res.intent === "CANCEL") {
+                dispatch({ type: "CANCEL_SOS" });
+              }
+            }}
+          />
 
           <div className="grid grid-cols-2 gap-3">
             <BigButton

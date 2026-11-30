@@ -15,9 +15,9 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   output: "standalone",
   async rewrites() {
-    if (process.env.NEXT_PUBLIC_USE_MOCKS === "true") {
-      return [];
-    }
+    const backendUrl = (
+      process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000"
+    ).replace(/\/$/, "");
     return [
       {
         source: "/api/:path*",

@@ -485,6 +485,15 @@ def revoke_elder_device(
 
     device.is_active = False
     device.revoked_at = utcnow()
+    remaining_active = (
+        db.query(ElderDevice)
+        .filter(ElderDevice.elder_id == elder.id, ElderDevice.is_active.is_(True), ElderDevice.id != device.id)
+        .count()
+    )
+    if remaining_active == 0:
+        elder.pairing_code_used_at = None
+        if not elder.pairing_code:
+            elder.pairing_code = f"PAIR-{secrets.token_hex(4).upper()}"
     record_audit_log(
         db,
         actor_type="family",

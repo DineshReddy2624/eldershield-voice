@@ -66,8 +66,8 @@ interface ElderStore {
 export const useElderStore = create<ElderStore>()(
   persist(
     (set) => ({
-      elderId: "1",
-      elderName: "Lakshmi Devi",
+      elderId: "",
+      elderName: "",
       language: "te",
       paired: false,
       deviceToken: null,

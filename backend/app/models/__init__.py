@@ -1,6 +1,7 @@
 """SQLAlchemy ORM models package."""
 
 from app.models.ack_token import AckToken
+from app.models.adult_notification import AdultNotification
 from app.models.audit_log import AuditLog
 from app.models.daily_checkin import DailyCheckin
 from app.models.demo import DemoProfile
@@ -12,6 +13,7 @@ from app.models.enums import (
     IncidentStatus,
     LanguageCode,
     MedicineStatus,
+    RecurrenceType,
     ScheduleKind,
 )
 from app.models.family_contact import FamilyContact
@@ -27,6 +29,7 @@ from app.models.user import User
 
 __all__ = [
     "AckToken",
+    "AdultNotification",
     "AuditLog",
     "CheckinStatus",
     "DailyCheckin",
@@ -44,6 +47,7 @@ __all__ = [
     "MedicineStatus",
     "NotificationLog",
     "PairingSession",
+    "RecurrenceType",
     "Schedule",
     "ScheduleKind",
     "SosIncident",

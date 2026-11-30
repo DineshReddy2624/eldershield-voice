@@ -2,18 +2,22 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, ShieldCheck, ShieldOff } from "lucide-react";
+import { ArrowRight, CheckCircle2, Plus, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { BigButton } from "@/components/ui/BigButton";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toast } from "@/components/ui/Toast";
 import {
   createElder,
   createElderSchedule,
+  deleteElderSchedule,
   fetchAdultProfile,
   fetchElderContacts,
+  getElderSchedules,
+  listElderDevices,
   listElders,
   saveElderContacts,
   updateElder,
+  type BackendScheduleItem,
 } from "@/lib/api";
 import type { LanguageCode } from "@/lib/api-types";
 import { useAuthStore, useElderStore } from "@/lib/store";
@@ -34,12 +38,20 @@ export function SetupStepper() {
   const [contacts, setContacts] = useState<DraftContact[]>([
     { name: "", phone: "", priority: 1 },
   ]);
-  const [medLabel, setMedLabel] = useState("Morning Blood Pressure Tablet");
-  const [medTime, setMedTime] = useState("08:30");
+  const [medLabel, setMedLabel] = useState("");
+  const [medDosage, setMedDosage] = useState("");
+  const [medTimes, setMedTimes] = useState<string[]>(["08:30"]);
+  const [medRecurrence, setMedRecurrence] = useState<"DAILY" | "DATE_RANGE">("DAILY");
+  const [medStartDate, setMedStartDate] = useState("");
+  const [medEndDate, setMedEndDate] = useState("");
+  const [medNotes, setMedNotes] = useState("");
+  const [savedMedSchedules, setSavedMedSchedules] = useState<BackendScheduleItem[]>([]);
+  const [overlapPrompt, setOverlapPrompt] = useState<string | null>(null);
   const [checkinTime, setCheckinTime] = useState("14:00");
   const [consentGiven, setConsentGiven] = useState(true);
   const [sharingEnabled, setSharingEnabled] = useState(true);
   const [pairingCode, setPairingCode] = useState("");
+  const [alreadyPaired, setAlreadyPaired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: "safe" | "warn" } | null>(
     null
@@ -71,10 +83,20 @@ export function SetupStepper() {
             setPairingCode(primaryElder.pairing_code);
           }
 
-          const savedContacts = await fetchElderContacts(primaryElder.id).catch(
-            () => []
-          );
+          const [savedContacts, savedScheds, savedDevices] = await Promise.all([
+            fetchElderContacts(primaryElder.id).catch(() => []),
+            getElderSchedules(primaryElder.id).catch(() => []),
+            listElderDevices(primaryElder.id).catch(() => []),
+          ]);
           if (!active) return;
+
+          setAlreadyPaired(savedDevices.some((d) => d.is_active));
+
+          setSavedMedSchedules(savedScheds.filter((s) => s.kind === "MEDICINE"));
+          const chkSched = savedScheds.find((s) => s.kind === "CHECKIN" && s.enabled);
+          if (chkSched?.scheduled_time) {
+            setCheckinTime(chkSched.scheduled_time.slice(0, 5));
+          }
 
           if (savedContacts.length > 0) {
             setContacts(
@@ -139,7 +161,7 @@ export function SetupStepper() {
 
       setElderId(saved.id);
       if (saved.pairing_code) setPairingCode(saved.pairing_code);
-      setElder(saved.id, saved.name, saved.language, false);
+      setElder(saved.id, saved.name, saved.language, alreadyPaired);
       setStep(2);
     } catch (err) {
       setToast({ msg: (err as Error).message, tone: "warn" });
@@ -172,16 +194,64 @@ export function SetupStepper() {
     }
   }
 
+  async function addDraftMedicine(confirmOverlap = false): Promise<boolean> {
+    if (!elderId) return false;
+    if (!medLabel.trim()) return true;
+    const uniqueTimes = Array.from(new Set(medTimes.map((t) => t.trim()).filter(Boolean)));
+    if (uniqueTimes.length === 0) {
+      setToast({ msg: "Add at least one medicine time.", tone: "warn" });
+      return false;
+    }
+    if (medRecurrence === "DATE_RANGE" && (!medStartDate || !medEndDate || medEndDate < medStartDate)) {
+      setToast({ msg: "Select a valid start and end date for the date range.", tone: "warn" });
+      return false;
+    }
+
+    setOverlapPrompt(null);
+    for (const timeSlot of uniqueTimes) {
+      try {
+        await createElderSchedule(elderId, {
+          type: "medicine",
+          label: medLabel.trim(),
+          dosage_label: medDosage.trim(),
+          time_of_day: timeSlot,
+          recurrence_type: medRecurrence,
+          start_date: medRecurrence === "DATE_RANGE" ? medStartDate : null,
+          end_date: medRecurrence === "DATE_RANGE" ? medEndDate : null,
+          notes: medNotes.trim() || null,
+          confirm_overlap: confirmOverlap,
+        });
+      } catch (err) {
+        const msg = (err as Error).message || "Could not add medicine schedule.";
+        if (msg.toLowerCase().includes("confirm overlap") || msg.toLowerCase().includes("already scheduled at")) {
+          if (msg.toLowerCase().includes("confirm overlap")) {
+            setOverlapPrompt(msg);
+          } else {
+            setToast({ msg, tone: "warn" });
+          }
+        } else {
+          setToast({ msg, tone: "warn" });
+        }
+        return false;
+      }
+    }
+
+    const refreshed = await getElderSchedules(elderId).catch(() => []);
+    setSavedMedSchedules(refreshed.filter((s) => s.kind === "MEDICINE"));
+    setMedLabel("");
+    setMedDosage("");
+    setMedNotes("");
+    setToast({ msg: "Medicine schedule added.", tone: "safe" });
+    return true;
+  }
+
   async function handleStep3() {
     if (!elderId) return;
     setBusy(true);
     try {
       if (medLabel.trim()) {
-        await createElderSchedule(elderId, {
-          type: "medicine",
-          label: medLabel.trim(),
-          time_of_day: medTime,
-        });
+        const ok = await addDraftMedicine(false);
+        if (!ok) return;
       }
       await createElderSchedule(elderId, {
         type: "checkin",
@@ -289,18 +359,193 @@ export function SetupStepper() {
               type="text"
               value={medLabel}
               onChange={(e) => setMedLabel(e.target.value)}
+              placeholder="e.g. Dolo 650, Sugar Tablets, Metformin 500mg"
               className="min-h-[56px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg font-semibold"
             />
           </label>
           <label className="flex flex-col gap-2">
-            <span className="text-lg font-bold">Medicine Time</span>
+            <span className="text-lg font-bold">Dosage / Instructions (optional)</span>
             <input
-              type="time"
-              value={medTime}
-              onChange={(e) => setMedTime(e.target.value)}
-              className="min-h-[56px] rounded-xl border-2 border-[var(--color-border)] px-4 text-lg font-semibold"
+              type="text"
+              value={medDosage}
+              onChange={(e) => setMedDosage(e.target.value)}
+              placeholder="e.g. 1 tablet after food"
+              className="min-h-[48px] rounded-xl border-2 border-[var(--color-border)] px-4 text-base font-semibold"
             />
           </label>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-lg font-bold">Schedule Type</span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setMedRecurrence("DAILY")}
+                className={`min-h-[48px] rounded-xl border-2 px-4 font-bold ${
+                  medRecurrence === "DAILY"
+                    ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-white"
+                    : "border-[var(--color-border)]"
+                }`}
+              >
+                Daily (Ongoing)
+              </button>
+              <button
+                type="button"
+                onClick={() => setMedRecurrence("DATE_RANGE")}
+                className={`min-h-[48px] rounded-xl border-2 px-4 font-bold ${
+                  medRecurrence === "DATE_RANGE"
+                    ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-white"
+                    : "border-[var(--color-border)]"
+                }`}
+              >
+                Limited Period (Dates)
+              </button>
+            </div>
+          </div>
+
+          {medRecurrence === "DATE_RANGE" && (
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-bold">Start Date</span>
+                <input
+                  type="date"
+                  value={medStartDate}
+                  onChange={(e) => setMedStartDate(e.target.value)}
+                  className="min-h-[48px] rounded-xl border-2 border-[var(--color-border)] px-3 font-semibold"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-sm font-bold">End Date</span>
+                <input
+                  type="date"
+                  value={medEndDate}
+                  onChange={(e) => setMedEndDate(e.target.value)}
+                  className="min-h-[48px] rounded-xl border-2 border-[var(--color-border)] px-3 font-semibold"
+                />
+              </label>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-lg font-bold">Medicine Times</span>
+              <button
+                type="button"
+                onClick={() => setMedTimes((prev) => [...prev, "20:00"])}
+                className="inline-flex items-center gap-1 rounded-lg border-2 border-[var(--color-border)] px-3 py-1 text-sm font-bold"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Add Time
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {medTimes.map((tVal, idx) => (
+                <div key={idx} className="flex items-center gap-1">
+                  <input
+                    type="time"
+                    value={tVal}
+                    onChange={(e) =>
+                      setMedTimes((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                    }
+                    className="min-h-[48px] rounded-xl border-2 border-[var(--color-border)] px-3 text-base font-semibold"
+                  />
+                  {medTimes.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label="Remove time"
+                      onClick={() => setMedTimes((prev) => prev.filter((_, i) => i !== idx))}
+                      className="rounded-lg border border-[var(--color-border)] p-2 text-[var(--color-danger)]"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <label className="flex flex-col gap-2">
+            <span className="text-sm font-bold">Notes (optional)</span>
+            <input
+              type="text"
+              value={medNotes}
+              onChange={(e) => setMedNotes(e.target.value)}
+              placeholder="Optional doctor instructions"
+              className="min-h-[44px] rounded-xl border-2 border-[var(--color-border)] px-4 text-sm font-semibold"
+            />
+          </label>
+
+          {overlapPrompt && (
+            <div className="flex flex-col gap-2 rounded-xl border-2 border-[var(--color-warn)] bg-[var(--color-warn-bg)] p-3 text-sm font-bold text-[var(--color-warn)]">
+              <span>{overlapPrompt}</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await addDraftMedicine(true);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="self-start rounded-lg bg-[var(--color-warn)] px-3 py-1.5 text-white"
+              >
+                Confirm &amp; Schedule Both
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={busy || !medLabel.trim()}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await addDraftMedicine(false);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-[var(--color-brand)] px-4 font-bold text-[var(--color-brand)] disabled:opacity-50"
+          >
+            <Plus className="h-5 w-5" aria-hidden="true" />
+            Add Medicine Schedule
+          </button>
+
+          {savedMedSchedules.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-xl border-2 border-[var(--color-border)] p-3">
+              <span className="text-sm font-extrabold uppercase tracking-wide text-[var(--color-text-muted)]">
+                Configured Medicine Schedules ({savedMedSchedules.length})
+              </span>
+              {savedMedSchedules.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-[var(--color-surface-muted)] px-3 py-2 text-sm font-semibold"
+                >
+                  <div>
+                    <span className="font-bold">{s.medicine_name || "Medicine"}</span>{" "}
+                    <span>• {s.scheduled_time}</span>{" "}
+                    <span className="text-xs text-[var(--color-text-muted)]">
+                      ({s.recurrence_type === "DATE_RANGE" ? `${s.start_date} → ${s.end_date}` : "Daily"})
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${s.medicine_name ?? "medicine"} ${s.scheduled_time}`}
+                    onClick={async () => {
+                      if (!elderId) return;
+                      await deleteElderSchedule(elderId, s.id);
+                      setSavedMedSchedules((prev) => prev.filter((item) => item.id !== s.id));
+                    }}
+                    className="rounded p-1 text-[var(--color-danger)] hover:bg-white"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <label className="flex flex-col gap-2">
             <span className="text-lg font-bold">Daily Safety Check-in Time</span>
             <input
@@ -366,7 +611,7 @@ export function SetupStepper() {
 
           <BigButton
             icon={<ArrowRight className="h-7 w-7" />}
-            label={busy ? "Saving..." : "Show Pairing Code"}
+            label={busy ? "Saving..." : alreadyPaired ? "Save & Finish" : "Show Pairing Code"}
             disabled={busy}
             onClick={handleStep4}
           />
@@ -376,14 +621,26 @@ export function SetupStepper() {
       {step === 5 && (
         <section className="flex flex-col items-center gap-5 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-6 text-center">
           <CheckCircle2 className="h-12 w-12 text-[var(--color-safe)]" aria-hidden="true" />
-          <h2 className="text-2xl font-extrabold">Ready to Pair Elder Phone</h2>
-          <p className="text-lg text-[var(--color-text-muted)]">
-            Open <strong>/elder</strong> on {elderName}&apos;s phone and enter this
-            unique code:
-          </p>
-          <div className="rounded-2xl bg-[var(--color-surface-muted)] px-8 py-5 font-mono text-4xl font-extrabold tracking-widest">
-            {pairingCode || "DEMO-PAIR-1001"}
-          </div>
+          {alreadyPaired ? (
+            <>
+              <h2 className="text-2xl font-extrabold">Elder Phone Already Paired</h2>
+              <p className="text-lg text-[var(--color-text-muted)]">
+                {elderName}&apos;s phone is permanently linked. To pair a different phone,
+                remove the current device from the Family Dashboard first.
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="text-2xl font-extrabold">Ready to Pair Elder Phone</h2>
+              <p className="text-lg text-[var(--color-text-muted)]">
+                Open <strong>/elder</strong> on {elderName}&apos;s phone and enter this
+                unique code:
+              </p>
+              <div className="rounded-2xl bg-[var(--color-surface-muted)] px-8 py-5 font-mono text-4xl font-extrabold tracking-widest">
+                {pairingCode || "DEMO-PAIR-1001"}
+              </div>
+            </>
+          )}
           <Link
             href="/family"
             className="flex min-h-[64px] w-full items-center justify-center rounded-2xl bg-[var(--color-primary)] px-6 py-4 text-xl font-bold text-white"

@@ -1,4 +1,4 @@
-"""Voice intent interpretation stub and service-layer confidence/context enforcement."""
+"""Multilingual voice intent interpretation and confidence/context enforcement."""
 
 from dataclasses import dataclass
 import logging
@@ -6,6 +6,7 @@ from typing import Dict
 
 from app.config import Settings
 from app.schemas.voice import VoiceInterpretRequest, VoiceInterpretResponse
+from app.services.voice.intent_engine import match_intent
 
 logger = logging.getLogger("eldershield.voice")
 
@@ -107,25 +108,19 @@ _INTENT_PHRASES: Dict[str, tuple[str, ...]] = {
 def interpret(
     transcript: str, locale: str, context: str, confidence: float
 ) -> IntentResult:
-    """Multilingual phrase-matching intent engine for te-IN, hi-IN, ta-IN, en-IN."""
-    _ = locale
-    normalized = transcript.strip().lower()
-    allowed = _CONTEXT_ALLOWED_INTENTS.get(context, _CONTEXT_ALLOWED_INTENTS["NONE"])
-
-    for intent_name, phrases in _INTENT_PHRASES.items():
-        if intent_name not in allowed:
-            continue
-        if any(phrase in normalized for phrase in phrases):
-            return IntentResult(
-                intent=intent_name,
-                confidence=confidence,
-                spoken_reply_key=_DEFAULT_REPLY_KEYS[intent_name],
-            )
-
+    """Evaluate transcript using local multilingual phrase matching (no external AI APIs)."""
+    _ = context
+    matched = match_intent(transcript=transcript, locale=locale, base_confidence=confidence)
+    if matched.intent not in _DEFAULT_REPLY_KEYS:
+        return IntentResult(
+            intent="UNKNOWN",
+            confidence=confidence,
+            spoken_reply_key="voice.unknown",
+        )
     return IntentResult(
-        intent="UNKNOWN",
-        confidence=confidence,
-        spoken_reply_key="voice.unknown",
+        intent=matched.intent,
+        confidence=matched.confidence,
+        spoken_reply_key=_DEFAULT_REPLY_KEYS[matched.intent],
     )
 
 

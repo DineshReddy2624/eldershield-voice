@@ -20,6 +20,7 @@ from app.routers.elders import router as elders_router
 from app.routers.family import router as family_router
 from app.routers.health import router as health_router
 from app.routers.medicine import router as medicine_router
+from app.routers.notifications import router as notifications_router
 from app.routers.pairing import router as pairing_router
 from app.routers.sos import router as sos_router
 from app.routers.stream import router as stream_router
@@ -85,6 +86,7 @@ def create_application() -> FastAPI:
     application.include_router(pairing_router)
     application.include_router(family_router)
     application.include_router(medicine_router)
+    application.include_router(notifications_router)
     application.include_router(checkin_router)
     application.include_router(sos_router)
     application.include_router(stream_router)

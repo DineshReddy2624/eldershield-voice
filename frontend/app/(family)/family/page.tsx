@@ -18,17 +18,24 @@ import {
   Wifi,
   WifiOff,
 } from "lucide-react";
+import { CheckinStatusCard } from "@/components/family/CheckinStatusCard";
+import { MedicineStatusPanel } from "@/components/family/MedicineStatusPanel";
+import { NotificationsPanel } from "@/components/family/NotificationsPanel";
 import { StatusCard } from "@/components/family/StatusCard";
 import { Timeline } from "@/components/family/Timeline";
+import { VoiceAssistant } from "@/components/voice/VoiceAssistant";
 import { BigButton } from "@/components/ui/BigButton";
 import { Toast } from "@/components/ui/Toast";
 import {
+  listElderDevices,
   listElders,
   logoutUser,
+  removeElderDevice,
   resetDemoState,
   respondToIncident,
   updateElder,
   USE_MOCKS,
+  type ElderDeviceItem,
 } from "@/lib/api";
 import { isIosNonStandalone, subscribeFamilyPush } from "@/lib/push";
 import { useAuthStore, useElderStore } from "@/lib/store";
@@ -46,6 +53,11 @@ export default function FamilyDashboardPage() {
   const setDemoMode = useElderStore((s) => s.setDemoMode);
   const { data, status, isReconnecting, error, refresh } =
     useIncidentStream(elderId, Boolean(accessToken));
+  const [notifRefreshKey, setNotifRefreshKey] = useState(0);
+  useEffect(() => {
+    setNotifRefreshKey((k) => k + 1);
+  }, [data]);
+  const numericElderId = Number(elderId.replace(/\D/g, "") || "1");
 
   useEffect(() => {
     if (!accessToken) {
@@ -73,7 +85,28 @@ export default function FamilyDashboardPage() {
   const [resetting, setResetting] = useState(false);
   const [acknowledging, setAcknowledging] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [devices, setDevices] = useState<ElderDeviceItem[]>([]);
+  const [removingDeviceId, setRemovingDeviceId] = useState<number | null>(null);
   const iosWarning = isIosNonStandalone();
+
+  useEffect(() => {
+    if (!accessToken || !numericElderId) return;
+    listElderDevices(numericElderId)
+      .then((rows) => setDevices(rows.filter((d) => d.is_active)))
+      .catch(() => {});
+  }, [accessToken, numericElderId, notifRefreshKey]);
+
+  async function handleRemoveDevice(deviceId: number) {
+    if (!numericElderId) return;
+    setRemovingDeviceId(deviceId);
+    try {
+      await removeElderDevice(numericElderId, deviceId);
+      setDevices((prev) => prev.filter((d) => d.id !== deviceId));
+      setToast("Elder phone removed. You can now pair a new phone from Setup.");
+    } finally {
+      setRemovingDeviceId(null);
+    }
+  }
 
   if (!accessToken) return null;
 
@@ -305,14 +338,68 @@ export default function FamilyDashboardPage() {
         )
       )}
 
+      <NotificationsPanel elderNumericId={numericElderId} refreshKey={notifRefreshKey} />
+
+      {numericElderId && (
+        <section className="rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-5">
+          <h2 className="text-xl font-bold">Elder Phone Connection</h2>
+          {devices.length > 0 ? (
+            <div className="mt-2 flex flex-col gap-2">
+              {devices.map((dev) => (
+                <div
+                  key={dev.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-4 py-3 text-sm"
+                >
+                  <div>
+                    <p className="font-bold text-[var(--color-safe)]">
+                      Phone Paired &amp; Linked Permanently
+                    </p>
+                    <p className="text-xs text-[var(--color-text-muted)]">
+                      {dev.device_label} • Paired {new Date(dev.paired_at).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={removingDeviceId === dev.id}
+                    onClick={() => handleRemoveDevice(dev.id)}
+                    className="rounded-lg border border-[var(--color-danger)] px-3 py-1.5 text-xs font-bold text-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white"
+                  >
+                    {removingDeviceId === dev.id ? "Removing..." : "Remove Device"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+              <p className="text-[var(--color-text-muted)]">
+                No Elder phone is currently paired.
+              </p>
+              <Link
+                href="/family/setup"
+                className="rounded-lg bg-[var(--color-primary)] px-3 py-1.5 text-xs font-bold text-white"
+              >
+                Open Setup to Pair
+              </Link>
+            </div>
+          )}
+        </section>
+      )}
+
       {data && (
         <section className="flex flex-col gap-3">
           <h2 className="text-xl font-bold">Medicine &amp; Check-in Status</h2>
+          <CheckinStatusCard elderId={elderId} refreshKey={notifRefreshKey} />
+          <MedicineStatusPanel elderId={elderId} refreshKey={notifRefreshKey} onChanged={() => refresh()} />
           {data.schedules.map((sched) => (
             <StatusCard key={sched.id} schedule={sched} />
           ))}
         </section>
       )}
+
+      <section className="flex flex-col gap-2">
+        <h2 className="text-xl font-bold">Voice Status Assistant</h2>
+        <VoiceAssistant elderNumericId={numericElderId} onActionCompleted={() => refresh()} />
+      </section>
 
       {toast && (
         <Toast message={toast} tone="safe" onDismiss={() => setToast(null)} />

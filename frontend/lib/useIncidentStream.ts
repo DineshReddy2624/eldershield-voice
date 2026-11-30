@@ -16,6 +16,7 @@ export interface UseIncidentStreamResult {
   status: StreamStatus;
   isReconnecting: boolean;
   error: string | null;
+  lastEventAt: number;
   refresh: () => Promise<void>;
 }
 
@@ -30,6 +31,7 @@ export function useIncidentStream(
   const [data, setData] = useState<ElderIncidentsResponse | null>(null);
   const [status, setStatus] = useState<StreamStatus>("connecting");
   const [error, setError] = useState<string | null>(null);
+  const [lastEventAt, setLastEventAt] = useState<number>(0);
   const retryCountRef = useRef(0);
 
   const numericId = Number(String(elderId).replace(/\D+/g, "")) || 1;
@@ -102,6 +104,7 @@ export function useIncidentStream(
           buffer = frames.pop() ?? "";
           for (const frame of frames) {
             if (frame.includes("data:")) {
+              setLastEventAt(Date.now());
               refresh();
             }
           }
@@ -122,11 +125,20 @@ export function useIncidentStream(
 
     connect();
 
+    const handleFocus = () => refresh();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+
     return () => {
       cancelled = true;
       abortCtrl?.abort();
       if (reconnectTimer) clearTimeout(reconnectTimer);
       stopPolling();
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [elderId, numericId, enabled, refresh]);
 
@@ -135,6 +147,7 @@ export function useIncidentStream(
     status,
     isReconnecting: status === "reconnecting",
     error,
+    lastEventAt,
     refresh,
   };
 }

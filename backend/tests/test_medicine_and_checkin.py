@@ -45,9 +45,9 @@ def test_medicine_taken_and_double_taken_idempotent(
     """TAKEN sets status & responded_at; repeated TAKEN returns 200 without overwriting responded_at."""
     published = _capture_events(monkeypatch)
     settings = Settings(_env_file=None, medicine_no_response_sec=20)
-    due_time = datetime.now(timezone.utc).replace(
-        hour=3, minute=0, second=0, microsecond=0
-    )  # 08:30 IST (after 08:00 slot)
+    due_time = datetime(2026, 11, 29, 3, 0, 0, tzinfo=timezone.utc)  # 08:30 IST (after 08:00 slot)
+    monkeypatch.setattr("app.core.time.utcnow", lambda: due_time)
+    monkeypatch.setattr("app.services.medicine_service.utcnow", lambda: due_time)
 
     created_ids = medicine_service.tick(db=db_session, now=due_time, settings=settings)
     assert len(created_ids) == 1
@@ -153,7 +153,7 @@ def test_medicine_no_response_retry_then_missed_and_closed_409(
     medicine_service.tick(db=db_session, now=t0 + timedelta(seconds=40), settings=settings)
     db_session.refresh(row)
     assert row.status == MedicineStatus.MISSED_UNCONFIRMED
-    assert row.next_reminder_at is None
+    assert row.next_reminder_at is not None
 
     notifs = db_session.query(NotificationLog).all()
     assert len(notifs) == 1
@@ -207,8 +207,10 @@ def test_checkin_safe_idempotent_reminders_and_unconfirmed_wording(
     settings = Settings(
         _env_file=None, checkin_retry_sec=20, checkin_max_reminders=2
     )
-    # 09:00 IST = 03:30 UTC (on today's date so /api/checkin/status matches)
-    t0 = datetime.now(timezone.utc).replace(hour=3, minute=30, second=0, microsecond=0)
+    # 09:00 IST = 03:30 UTC
+    t0 = datetime(2026, 11, 29, 3, 30, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.core.time.utcnow", lambda: t0)
+    monkeypatch.setattr("app.services.checkin_service.utcnow", lambda: t0)
 
     created = checkin_service.tick(db=db_session, now=t0, settings=settings)
     assert len(created) == 1

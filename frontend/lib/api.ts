@@ -289,56 +289,98 @@ export function saveElderContacts(
 
 export async function createElderSchedule(
   elderId: string,
-  payload: { type: "medicine" | "checkin"; label: string; time_of_day: string }
-): Promise<Schedule | null> {
+  payload: {
+    type: "medicine" | "checkin";
+    label: string;
+    time_of_day: string;
+    dosage_label?: string;
+    timezone?: string;
+    recurrence_type?: "DAILY" | "DATE_RANGE";
+    start_date?: string | null;
+    end_date?: string | null;
+    notes?: string | null;
+    confirm_overlap?: boolean;
+  }
+): Promise<BackendScheduleItem | null> {
   const numericId = toNumericId(elderId);
   const kind = payload.type.toUpperCase();
+  const tz = payload.timezone || "Asia/Kolkata";
 
   if (kind === "CHECKIN") {
-    return apiFetch<Schedule>(`/api/elders/${numericId}/schedules`, {
+    return apiFetch<BackendScheduleItem>(`/api/elders/${numericId}/schedules`, {
       method: "POST",
       body: JSON.stringify({
         kind: "CHECKIN",
         scheduled_time: payload.time_of_day,
-        timezone: "Asia/Kolkata",
+        timezone: tz,
         enabled: true,
       }),
     });
   }
 
-  // Medicine schedules: reuse existing medicine or create one via POST /api/medicines
-  const medList = await apiFetch<{ items?: Array<{ id?: number }> }>(
-    `/api/medicines?elder_id=${numericId}`
-  ).catch(() => ({ items: [] }));
-  let medicineId = medList.items?.[0]?.id;
-
-  if (!medicineId) {
-    const createdMed = await apiFetch<{ id: number }>("/api/medicines", {
-      method: "POST",
-      body: JSON.stringify({
-        elder_id: numericId,
-        name: payload.label,
-        dosage_label: "",
-        active: true,
-      }),
-    }).catch(() => null);
-    medicineId = createdMed?.id;
-  }
-
-  if (!medicineId) {
-    return null;
-  }
-
-  return apiFetch<Schedule>(`/api/elders/${numericId}/schedules`, {
+  return apiFetch<BackendScheduleItem>(`/api/elders/${numericId}/schedules`, {
     method: "POST",
     body: JSON.stringify({
       kind: "MEDICINE",
-      medicine_id: medicineId,
+      medicine_name: payload.label.trim(),
+      dosage_label: (payload.dosage_label ?? "").trim(),
       scheduled_time: payload.time_of_day,
-      timezone: "Asia/Kolkata",
+      timezone: tz,
       enabled: true,
+      recurrence_type: payload.recurrence_type ?? "DAILY",
+      start_date: payload.recurrence_type === "DATE_RANGE" ? payload.start_date ?? null : null,
+      end_date: payload.recurrence_type === "DATE_RANGE" ? payload.end_date ?? null : null,
+      notes: payload.notes ?? null,
+      confirm_overlap: Boolean(payload.confirm_overlap),
     }),
   });
+  return {
+    paired: true,
+    access_token: raw.access_token ? String(raw.access_token) : null,
+    elder: {
+      id: String(raw.elder_id ?? raw.id ?? "1"),
+      name: String(raw.display_name ?? raw.name ?? "Elder"),
+      language: String(raw.language ?? "te").toLowerCase() as LanguageCode,
+      sharing_enabled: true,
+    },
+  };
+}
+
+export async function updateElderSchedule(
+  elderId: string | number,
+  scheduleId: number,
+  payload: {
+    medicine_name?: string;
+    dosage_label?: string;
+    scheduled_time?: string;
+    timezone?: string;
+    enabled?: boolean;
+    recurrence_type?: "DAILY" | "DATE_RANGE";
+    start_date?: string | null;
+    end_date?: string | null;
+    notes?: string | null;
+    confirm_overlap?: boolean;
+  }
+): Promise<BackendScheduleItem> {
+  return apiFetch<BackendScheduleItem>(
+    `/api/elders/${toNumericId(elderId)}/schedules/${scheduleId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deleteElderSchedule(
+  elderId: string | number,
+  scheduleId: number
+): Promise<{ deleted: boolean; schedule_id: number }> {
+  return apiFetch<{ deleted: boolean; schedule_id: number }>(
+    `/api/elders/${toNumericId(elderId)}/schedules/${scheduleId}`,
+    {
+      method: "DELETE",
+    }
+  );
 }
 
 export async function pairElderDevice(code: string): Promise<PairResponse> {
@@ -641,5 +683,388 @@ export function respondToIncident(incidentId: string, contactName: string) {
   return apiFetch<Record<string, unknown>>(`/api/sos/${incidentId}/acknowledge`, {
     method: "POST",
     body: JSON.stringify({ acknowledged_by: contactName }),
+  });
+}
+
+
+// --- Merged Voice Assistant, Diagnostics & Adult Notification API Helpers ---
+
+export interface BackendMedicineItem {
+  id: number;
+  elder_id: number;
+  name: string;
+  dosage_label: string;
+  instructions?: string | null;
+  active: boolean;
+  today_status?: string | null;
+  active_log_id?: number | null;
+  delivery_status?: string | null;
+  response_method?: string | null;
+  last_response_text?: string | null;
+  last_response_language?: string | null;
+  last_translated_response?: string | null;
+  retry_count?: number | null;
+  attempt_count?: number | null;
+  missed_count?: number | null;
+  triggered_at?: string | null;
+  last_attempt_at?: string | null;
+  displayed_at?: string | null;
+  acknowledged_at?: string | null;
+  delivery_event_id?: string | null;
+  deferred_until?: string | null;
+  next_reminder_at?: string | null;
+  scheduled_for?: string | null;
+  responded_at?: string | null;
+}
+
+export interface BackendScheduleItem {
+  id: number;
+  elder_id: number;
+  kind: "MEDICINE" | "CHECKIN";
+  medicine_id?: number | null;
+  medicine_name?: string | null;
+  dosage_label?: string | null;
+  scheduled_time: string;
+  timezone: string;
+  enabled: boolean;
+  recurrence_type?: "DAILY" | "DATE_RANGE";
+  start_date?: string | null;
+  end_date?: string | null;
+  notes?: string | null;
+  completed_at?: string | null;
+  today_status?: string | null;
+  active_log_id?: number | null;
+  delivery_status?: string | null;
+  response_method?: string | null;
+  retry_count?: number | null;
+  attempt_count?: number | null;
+  missed_count?: number | null;
+  last_attempt_at?: string | null;
+  displayed_at?: string | null;
+  acknowledged_at?: string | null;
+  delivery_event_id?: string | null;
+  next_reminder_at?: string | null;
+  deferred_until?: string | null;
+  responded_at?: string | null;
+}
+
+export interface VoiceCommandResponse {
+  intent: string;
+  confidence: number;
+  state: string;
+  reply_text: string;
+  speech_rate: "normal" | "slow";
+  language: LanguageCode;
+  requires_confirmation: boolean;
+  pending_action?: string | null;
+  navigation_target?: string | null;
+  action_result?: Record<string, unknown> | null;
+}
+
+export interface VoiceProviderSummary {
+  api_keys_required: boolean;
+  default_asr: string;
+  default_tts: string;
+  providers: Array<{
+    id: string;
+    kind: "asr" | "tts";
+    name: string;
+    installed_locally: boolean;
+    offline_capable: boolean;
+    supported_languages: string[];
+  }>;
+}
+
+export interface SynthesizedAudioResult {
+  blob: Blob;
+  format: string;
+  provider: string;
+  language: string;
+  latencyMs: number;
+}
+
+export interface VoiceDiagnosticPayload {
+  elder_id: number;
+  language: string;
+  reminder_id?: string;
+  schedule_id?: number;
+  reminder_triggered?: boolean;
+  reminder_triggered_at?: string;
+  popup_displayed?: boolean;
+  notification_permission?: string;
+  notification_attempted?: boolean;
+  tts_provider?: string;
+  tts_playback_started?: boolean;
+  tts_error?: string;
+  recording_started?: boolean;
+  recording_started_at?: string;
+  recording_ended_at?: string;
+  recording_duration_ms?: number;
+  asr_provider?: string;
+  detected_language?: string;
+  transcription_duration_ms?: number;
+  transcript?: string;
+  intent?: string;
+  confidence?: number;
+  conversation_state?: string;
+  action_executed?: boolean;
+  backend_action_result?: string;
+  dashboard_synced?: boolean;
+  response_language?: string;
+  failure_stage?: string;
+  details?: string;
+}
+
+export interface AdultNotificationItem {
+  id: number;
+  elder_id: number;
+  medicine_log_id?: number | null;
+  schedule_id?: number | null;
+  event_type: string;
+  elder_name: string;
+  medicine_name?: string | null;
+  original_transcript?: string | null;
+  elder_language: string;
+  translated_message: string;
+  adult_language: string;
+  translation_available: boolean;
+  detected_intent?: string | null;
+  medicine_status?: string | null;
+  next_reminder_at?: string | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+function getBearerAuthHeaders(): Record<string, string> {
+  const token =
+    useAuthStore.getState().accessToken ?? useElderStore.getState().deviceToken;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export function getElderMedicines(elderId: string | number) {
+  return apiFetch<{ items: BackendMedicineItem[] }>(
+    `/api/medicines?elder_id=${toNumericId(elderId)}`
+  );
+}
+
+export function getElderSchedules(elderId: string | number) {
+  return apiFetch<BackendScheduleItem[]>(
+    `/api/elders/${toNumericId(elderId)}/schedules`
+  );
+}
+
+export function getElderCheckinStatus(elderId: string | number) {
+  return apiFetch<{ status: string }>(
+    `/api/checkin/status?elder_id=${toNumericId(elderId)}`
+  );
+}
+
+export function respondElderMedicine(
+  logId: number,
+  action: "TAKEN" | "LATER" | "NOT_TAKEN",
+  responseMethod: "voice" | "touch" = "touch"
+) {
+  return apiFetch<Record<string, unknown>>(`/api/medicines/${logId}/respond`, {
+    method: "POST",
+    body: JSON.stringify({ action, response_method: responseMethod }),
+  });
+}
+
+export function respondElderCheckin(elderId: string | number) {
+  return apiFetch<Record<string, unknown>>("/api/checkin/respond", {
+    method: "POST",
+    body: JSON.stringify({ elder_id: toNumericId(elderId), action: "SAFE" }),
+  });
+}
+
+export function reportMedicineDelivery(logId: number, deliveryStatus: string) {
+  return apiFetch<Record<string, unknown>>(`/api/medicines/${logId}/delivery`, {
+    method: "POST",
+    body: JSON.stringify({ delivery_status: deliveryStatus }),
+  });
+}
+
+export function sendVoiceCommand(payload: {
+  transcript: string;
+  locale: string;
+  confidence?: number;
+  elder_id?: number;
+  active_medicine_log_id?: number;
+  active_question?: string;
+  client_request_id?: string;
+}) {
+  return apiFetch<VoiceCommandResponse>("/api/voice/command", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function confirmVoiceAction(elderId?: number) {
+  return apiFetch<VoiceCommandResponse>("/api/voice/confirm", {
+    method: "POST",
+    body: JSON.stringify({ elder_id: elderId }),
+  });
+}
+
+export function cancelVoiceAction(elderId?: number) {
+  return apiFetch<VoiceCommandResponse>("/api/voice/cancel", {
+    method: "POST",
+    body: JSON.stringify({ elder_id: elderId }),
+  });
+}
+
+export function getVoiceProviders() {
+  return apiFetch<VoiceProviderSummary>("/api/voice/providers");
+}
+
+export async function synthesizeVoiceAudioDetailed(
+  text: string,
+  language: LanguageCode,
+  elderId?: number
+): Promise<SynthesizedAudioResult | null> {
+  if (USE_MOCKS) return null;
+  const res = await fetch(`${API_BASE}/api/voice/synthesize`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...getBearerAuthHeaders(),
+    },
+    body: JSON.stringify({ text, language, elder_id: elderId }),
+  });
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  const format = res.headers.get("content-type") || blob.type || "audio/wav";
+  const provider = res.headers.get("x-voice-provider") || `mms_tts_${language}`;
+  const respLang = res.headers.get("x-voice-language") || language;
+  const latencyMs = Number(res.headers.get("x-voice-latency-ms") || "0");
+  return { blob, format, provider, language: respLang, latencyMs };
+}
+
+export async function synthesizeVoiceAudio(
+  text: string,
+  language: LanguageCode,
+  elderId?: number
+): Promise<Blob | null> {
+  const detailed = await synthesizeVoiceAudioDetailed(text, language, elderId);
+  return detailed?.blob ?? null;
+}
+
+export async function transcribeVoiceAudio(
+  audioBlob: Blob,
+  language?: LanguageCode,
+  elderId?: number
+): Promise<{
+  text: string;
+  detected_language: string;
+  language_probability: number;
+  processing_time_ms: number;
+  provider: string;
+}> {
+  const form = new FormData();
+  const ext = audioBlob.type.includes("wav") ? "wav" : "webm";
+  form.append("file", audioBlob, `recording.${ext}`);
+  if (language) form.append("language", language);
+  if (elderId != null) form.append("elder_id", String(elderId));
+  const res = await fetch(`${API_BASE}/api/voice/transcribe`, {
+    method: "POST",
+    credentials: "include",
+    headers: { ...getBearerAuthHeaders() },
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(`Transcription failed (${res.status})`);
+  }
+  return res.json();
+}
+
+export function postVoiceDiagnostic(payload: VoiceDiagnosticPayload) {
+  if (USE_MOCKS) return Promise.resolve(null);
+  return apiFetch<VoiceDiagnosticPayload & { timestamp: string }>(
+    "/api/voice/diagnostics",
+    { method: "POST", body: JSON.stringify(payload) }
+  ).catch(() => null);
+}
+
+export function getVoiceDiagnostics(elderId?: number, limit = 50) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (elderId != null) params.set("elder_id", String(elderId));
+  return apiFetch<{ items: Array<VoiceDiagnosticPayload & { timestamp: string }> }>(
+    `/api/voice/diagnostics?${params.toString()}`
+  );
+}
+
+export function listElderNotifications(elderId: number, limit = 50) {
+  return apiFetch<{ items: AdultNotificationItem[]; unread_count: number }>(
+    `/api/elders/${elderId}/notifications?limit=${limit}`
+  );
+}
+
+export function markElderNotificationRead(elderId: number, notificationId: number) {
+  return apiFetch<AdultNotificationItem>(
+    `/api/elders/${elderId}/notifications/${notificationId}/read`,
+    { method: "POST" }
+  );
+}
+
+export function markAllElderNotificationsRead(elderId: number) {
+  return apiFetch<{ updated: number }>(
+    `/api/elders/${elderId}/notifications/read-all`,
+    { method: "POST" }
+  );
+}
+
+export interface ElderDeviceItem {
+  id: number;
+  elder_id: number;
+  device_label: string;
+  is_active: boolean;
+  paired_at: string;
+  last_seen_at?: string | null;
+  revoked_at?: string | null;
+}
+
+export function fetchElderDeviceSession() {
+  return apiFetch<{
+    device_id: number;
+    elder_id: number;
+    elder_name: string;
+    language: LanguageCode;
+    device_label: string;
+    token_expires_at: string;
+  }>("/api/elder-device/me");
+}
+
+export function listElderDevices(elderId: number | string) {
+  return apiFetch<ElderDeviceItem[]>(`/api/elders/${toNumericId(elderId)}/devices`);
+}
+
+export function removeElderDevice(elderId: number | string, deviceId: number) {
+  return apiFetch<{ ok: boolean; device_id: number; revoked: boolean }>(
+    `/api/elders/${toNumericId(elderId)}/devices/${deviceId}`,
+    { method: "DELETE" }
+  );
+}
+
+export function updateMedicine(
+  medicineId: number,
+  payload: { name?: string; dosage_label?: string; instructions?: string; active?: boolean }
+) {
+  return apiFetch<Record<string, unknown>>(`/api/medicines/${medicineId}`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMedicine(medicineId: number) {
+  return apiFetch<{ ok: boolean; deleted_medicine_id: number }>(`/api/medicines/${medicineId}`, {
+    method: "DELETE",
+  });
+}
+
+export function logoutElderDevice() {
+  return apiFetch<{ ok: boolean }>("/api/elder-device/logout", {
+    method: "POST",
+    body: JSON.stringify({}),
   });
 }

@@ -6,6 +6,7 @@ from typing import List, Optional, Union
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 import jwt
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -219,6 +220,7 @@ def list_accessible_elders(
         db.query(ElderProfile)
         .join(ElderFamilyLink, ElderFamilyLink.elder_id == ElderProfile.id)
         .filter(ElderFamilyLink.user_id == user.id)
+        .distinct()
         .order_by(ElderProfile.id.asc())
         .all()
     )
@@ -251,6 +253,22 @@ def create_elder_profile(
             "UNAUTHORIZED",
             "Authentication required to create a new elder profile.",
         )
+
+    normalized_name = payload.display_name.strip().lower()
+    existing_elder = (
+        db.query(ElderProfile)
+        .join(ElderFamilyLink, ElderFamilyLink.elder_id == ElderProfile.id)
+        .filter(
+            ElderFamilyLink.user_id == user.id,
+            func.lower(func.trim(ElderProfile.display_name)) == normalized_name,
+            ElderProfile.relationship_to_adult == payload.relationship_to_adult,
+            ElderProfile.phone_number == payload.phone_number,
+        )
+        .order_by(ElderProfile.id.asc())
+        .first()
+    )
+    if existing_elder is not None:
+        return ElderResponse.model_validate(existing_elder)
 
     elder = ElderProfile(
         display_name=payload.display_name,
@@ -439,13 +457,12 @@ def pair_elder_device(
     if updated_rows == 0:
         raise AppError(409, "PAIRING_CODE_USED", "Pairing code has already been used.")
 
-    raw_refresh = secrets.token_urlsafe(32)
     device = ElderDevice(
         elder_id=elder.id,
         device_identifier=f"legacy-{secrets.token_hex(8)}",
         device_name="Elder Phone",
-        session_token_hash=hash_token(secrets.token_urlsafe(24)),
-        refresh_token_hash=hash_token(raw_refresh),
+        session_token_hash=hash_token(secrets.token_hex(16)),
+        refresh_token_hash=hash_token(secrets.token_hex(16)),
         paired_at=paired_at,
         last_seen_at=paired_at,
         is_active=True,
