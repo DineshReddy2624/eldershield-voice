@@ -25,11 +25,13 @@ import { StateBanner } from "@/components/elder/StateBanner";
 import { BigButton } from "@/components/ui/BigButton";
 import {
   cancelSos,
+  fetchElderContacts,
   interpretVoice,
   pairElderDevice,
   triggerSos,
   type VoicePromptContext,
 } from "@/lib/api";
+import type { Contact } from "@/lib/api-types";
 import {
   captureSpeechTranscript,
   hasSpeechRecognition,
@@ -62,6 +64,7 @@ export default function ElderMainPage() {
   const [pairBusy, setPairBusy] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [contacts, setContacts] = useState<Contact[]>([]);
 
   const [ctx, dispatch] = useReducer(elderReducer, {
     ...initialElderContext,
@@ -75,6 +78,16 @@ export default function ElderMainPage() {
   useEffect(() => {
     dispatch({ type: "SET_LANGUAGE", language });
   }, [language]);
+
+  // Load priority emergency contacts once paired
+  useEffect(() => {
+    if (!paired || !elderId) return;
+    fetchElderContacts(elderId)
+      .then((rows) => {
+        if (Array.isArray(rows)) setContacts(rows);
+      })
+      .catch(() => {});
+  }, [paired, elderId]);
 
   // Keep screen awake on the elder screen
   useEffect(() => {
@@ -127,6 +140,7 @@ export default function ElderMainPage() {
         .then((incident) => {
           const firstAlert =
             incident.events.find((e) => e.contact_name)?.contact_name ??
+            contacts[0]?.name ??
             "Family Contact";
           dispatch({
             type: "SOS_SENT",
@@ -140,7 +154,7 @@ export default function ElderMainPage() {
           speakLine(t.sosFailed, null, language);
         });
     }
-  }, [ctx.state, ctx.countdown, elderId, language, t]);
+  }, [ctx.state, ctx.countdown, elderId, demoMode, contacts, language, t]);
 
   // Live SSE stream (with polling fallback) while SOS is active
   const { data: streamData } = useIncidentStream(
@@ -477,6 +491,15 @@ export default function ElderMainPage() {
 
       {ctx.state === "sos_active" && (
         <div className="flex flex-col gap-4">
+          {contacts[0]?.phone && (
+            <a
+              href={`tel:${contacts[0].phone}`}
+              className="flex min-h-[88px] w-full items-center justify-center gap-4 rounded-2xl bg-[var(--color-primary)] px-6 py-5 text-[var(--font-elder-body)] font-extrabold text-white"
+            >
+              <PhoneCall className="h-9 w-9 shrink-0" aria-hidden="true" />
+              <span>{contacts[0].name}</span>
+            </a>
+          )}
           <BigButton
             icon={<RotateCcw className="h-8 w-8" />}
             label={t.cancel}
