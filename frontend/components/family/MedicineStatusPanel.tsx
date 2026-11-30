@@ -204,7 +204,7 @@ export function MedicineStatusPanel({
             setAddOverlapMsg(null);
             setErrorMsg(null);
           }}
-          className="inline-flex items-center gap-1 rounded-xl border-2 border-[var(--color-brand)] px-3 py-1.5 text-xs font-extrabold text-[var(--color-brand)]"
+          className="inline-flex items-center gap-1 rounded-xl border-2 border-[var(--color-primary)] px-3 py-1.5 text-xs font-extrabold text-[var(--color-primary)]"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           {showAdd ? "Close" : "Add Medicine"}
@@ -218,7 +218,7 @@ export function MedicineStatusPanel({
       )}
 
       {showAdd && (
-        <div className="flex flex-col gap-2 rounded-2xl border-2 border-[var(--color-brand)] bg-[var(--color-surface)] p-4 text-sm">
+        <div className="flex flex-col gap-2 rounded-2xl border-2 border-[var(--color-primary)] bg-[var(--color-surface)] p-4 text-sm">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <input
               type="text"
@@ -242,7 +242,7 @@ export function MedicineStatusPanel({
               onClick={() => setAddRecurrence("DAILY")}
               className={`rounded-lg border px-3 py-1 text-xs font-bold ${
                 addRecurrence === "DAILY"
-                  ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-white"
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
                   : "border-[var(--color-border)]"
               }`}
             >
@@ -253,7 +253,7 @@ export function MedicineStatusPanel({
               onClick={() => setAddRecurrence("DATE_RANGE")}
               className={`rounded-lg border px-3 py-1 text-xs font-bold ${
                 addRecurrence === "DATE_RANGE"
-                  ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-white"
+                  ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
                   : "border-[var(--color-border)]"
               }`}
             >
@@ -336,7 +336,7 @@ export function MedicineStatusPanel({
               type="button"
               disabled={adding || !addName.trim()}
               onClick={() => handleAddSchedule(false)}
-              className="rounded-xl bg-[var(--color-brand)] px-4 py-1.5 text-xs font-extrabold text-white disabled:opacity-50"
+              className="rounded-xl bg-[var(--color-primary)] px-4 py-1.5 text-xs font-extrabold text-white disabled:opacity-50"
             >
               {adding ? "Saving..." : "Save Schedule"}
             </button>
@@ -447,7 +447,7 @@ export function MedicineStatusPanel({
                 <div>
                   <p className="text-base font-extrabold">
                     {sched.medicine_name || "Medicine"}{" "}
-                    <span className="font-bold text-[var(--color-brand)]">
+                    <span className="font-bold text-[var(--color-primary)]">
                       • {sched.scheduled_time}
                     </span>
                     {sched.dosage_label ? (

@@ -208,9 +208,10 @@ export function SetupStepper() {
     }
 
     setOverlapPrompt(null);
+    const createdItems: BackendScheduleItem[] = [];
     for (const timeSlot of uniqueTimes) {
       try {
-        await createElderSchedule(elderId, {
+        const created = await createElderSchedule(elderId, {
           type: "medicine",
           label: medLabel.trim(),
           dosage_label: medDosage.trim(),
@@ -221,6 +222,7 @@ export function SetupStepper() {
           notes: medNotes.trim() || null,
           confirm_overlap: confirmOverlap,
         });
+        if (created) createdItems.push(created);
       } catch (err) {
         const msg = (err as Error).message || "Could not add medicine schedule.";
         if (msg.toLowerCase().includes("confirm overlap") || msg.toLowerCase().includes("already scheduled at")) {
@@ -236,8 +238,14 @@ export function SetupStepper() {
       }
     }
 
-    const refreshed = await getElderSchedules(elderId).catch(() => []);
-    setSavedMedSchedules(refreshed.filter((s) => s.kind === "MEDICINE"));
+    try {
+      const refreshed = await getElderSchedules(elderId);
+      setSavedMedSchedules(refreshed.filter((s) => s.kind === "MEDICINE"));
+    } catch {
+      if (createdItems.length > 0) {
+        setSavedMedSchedules((prev) => [...prev, ...createdItems]);
+      }
+    }
     setMedLabel("");
     setMedDosage("");
     setMedNotes("");
@@ -382,7 +390,7 @@ export function SetupStepper() {
                 onClick={() => setMedRecurrence("DAILY")}
                 className={`min-h-[48px] rounded-xl border-2 px-4 font-bold ${
                   medRecurrence === "DAILY"
-                    ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-white"
+                    ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
                     : "border-[var(--color-border)]"
                 }`}
               >
@@ -393,7 +401,7 @@ export function SetupStepper() {
                 onClick={() => setMedRecurrence("DATE_RANGE")}
                 className={`min-h-[48px] rounded-xl border-2 px-4 font-bold ${
                   medRecurrence === "DATE_RANGE"
-                    ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-white"
+                    ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
                     : "border-[var(--color-border)]"
                 }`}
               >
@@ -506,7 +514,7 @@ export function SetupStepper() {
                 setBusy(false);
               }
             }}
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-[var(--color-brand)] px-4 font-bold text-[var(--color-brand)] disabled:opacity-50"
+            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border-2 border-[var(--color-primary)] px-4 font-bold text-[var(--color-primary)] disabled:opacity-50"
           >
             <Plus className="h-5 w-5" aria-hidden="true" />
             Add Medicine Schedule
