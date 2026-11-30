@@ -338,6 +338,13 @@ def _ensure_user_auth_columns(target_engine: Engine | None = None) -> None:
         inspector,
         "medicine_logs",
         {
+            "delivery_status": "VARCHAR(40) NOT NULL DEFAULT 'scheduled'",
+            "response_method": "VARCHAR(16)",
+            "last_response_text": "VARCHAR(500)",
+            "last_response_language": "VARCHAR(16)",
+            "last_translated_response": "VARCHAR(500)",
+            "triggered_at": "TIMESTAMP",
+            "deferred_until": "TIMESTAMP",
             "attempt_count": "INTEGER NOT NULL DEFAULT 1",
             "missed_count": "INTEGER NOT NULL DEFAULT 0",
             "last_attempt_at": "TIMESTAMP",
