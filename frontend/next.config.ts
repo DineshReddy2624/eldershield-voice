@@ -7,10 +7,6 @@ const withSerwist = withSerwistInit({
   disable: process.env.NODE_ENV === "development",
 });
 
-const backendUrl = (
-  process.env.NEXT_PUBLIC_API_URL ?? "https://eldershield-voice.onrender.com"
-).replace(/\/$/, "");
-
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   output: "standalone",

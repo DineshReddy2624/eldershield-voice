@@ -334,16 +334,6 @@ export async function createElderSchedule(
       confirm_overlap: Boolean(payload.confirm_overlap),
     }),
   });
-  return {
-    paired: true,
-    access_token: raw.access_token ? String(raw.access_token) : null,
-    elder: {
-      id: String(raw.elder_id ?? raw.id ?? "1"),
-      name: String(raw.display_name ?? raw.name ?? "Elder"),
-      language: String(raw.language ?? "te").toLowerCase() as LanguageCode,
-      sharing_enabled: true,
-    },
-  };
 }
 
 export async function updateElderSchedule(

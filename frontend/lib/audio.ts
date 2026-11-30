@@ -3,13 +3,6 @@ import { audioPlaybackManager } from "./voice/audioPlaybackManager";
 import { isSpeechRecognitionSupported, startSpeechRecognition } from "./voice/speechRecognition";
 
 let sharedAudioCtx: AudioContext | null = null;
-let cachedVoices: SpeechSynthesisVoice[] = [];
-
-function refreshVoices(): SpeechSynthesisVoice[] {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return [];
-  cachedVoices = window.speechSynthesis.getVoices();
-  return cachedVoices;
-}
 
 export function hasSpeechRecognition(): boolean {
   return isSpeechRecognitionSupported();
@@ -33,11 +26,8 @@ export function unlockAudioContext(): void {
   if (sharedAudioCtx?.state === "suspended") {
     sharedAudioCtx.resume().catch(() => {});
   }
+  // Prime speechSynthesis on iOS/Android
   if ("speechSynthesis" in window) {
-    refreshVoices();
-    window.speechSynthesis.onvoiceschanged = () => {
-      refreshVoices();
-    };
     window.speechSynthesis.cancel();
   }
 }
@@ -107,94 +97,6 @@ export function getPreferredRecorderMimeType(): string {
 export interface RecordedClip {
   blob: Blob;
   mimeType: string;
-}
-
-export function hasSpeechRecognition(): boolean {
-  if (typeof window === "undefined") return false;
-  const win = window as unknown as {
-    SpeechRecognition?: unknown;
-    webkitSpeechRecognition?: unknown;
-  };
-  return Boolean(win.SpeechRecognition || win.webkitSpeechRecognition);
-}
-
-/**
- * Captures a single spoken transcript using Web Speech API (Chrome Android/Desktop)
- * in the elder's chosen language (te-IN, hi-IN, ta-IN, en-IN).
- * Returns "" if SpeechRecognition is unavailable or times out.
- */
-export function captureSpeechTranscript(
-  lang: LanguageCode,
-  timeoutMs = 7000
-): Promise<string> {
-  if (typeof window === "undefined") return Promise.resolve("");
-  const win = window as unknown as {
-    SpeechRecognition?: new () => {
-      lang: string;
-      interimResults: boolean;
-      maxAlternatives: number;
-      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null;
-      onend: (() => void) | null;
-      start: () => void;
-      stop: () => void;
-    };
-    webkitSpeechRecognition?: new () => {
-      lang: string;
-      interimResults: boolean;
-      maxAlternatives: number;
-      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null;
-      onend: (() => void) | null;
-      start: () => void;
-      stop: () => void;
-    };
-  };
-
-  const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
-  if (!Rec) return Promise.resolve("");
-
-  return new Promise((resolve) => {
-    let settled = false;
-    let latestTranscript = "";
-    const finish = (text: string) => {
-      if (settled) return;
-      settled = true;
-      resolve(text.trim());
-    };
-
-    try {
-      const rec = new Rec();
-      rec.lang = LANG_TO_BCP47[lang] ?? "en-IN";
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-
-      const timer = setTimeout(() => {
-        try {
-          rec.stop();
-        } catch {}
-        finish(latestTranscript);
-      }, timeoutMs);
-
-      rec.onresult = (event) => {
-        const idx = event.results.length - 1;
-        if (idx >= 0) {
-          latestTranscript = event.results[idx]?.[0]?.transcript ?? latestTranscript;
-        }
-      };
-      rec.onerror = () => {
-        clearTimeout(timer);
-        finish(latestTranscript);
-      };
-      rec.onend = () => {
-        clearTimeout(timer);
-        finish(latestTranscript);
-      };
-      rec.start();
-    } catch {
-      finish("");
-    }
-  });
 }
 
 export interface RecorderHandle {

@@ -188,23 +188,3 @@ def respond_to_medicine_directly(
         settings=settings,
         device=device,
     )
-
-
-@router.post("/by-medicine/{medicine_id}/respond", response_model=MedicineRespondResponse)
-def respond_to_medicine_directly(
-    medicine_id: int,
-    payload: MedicineRespondRequest,
-    user: Optional[User] = Depends(get_optional_current_user),
-    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
-) -> MedicineRespondResponse:
-    """Record TAKEN or LATER directly by medicine_id (creating today's log if needed)."""
-    return respond_to_medicine_by_id(
-        db=db,
-        medicine_id=medicine_id,
-        action=payload.action,
-        user=user,
-        settings=settings,
-        device=device,
-    )
