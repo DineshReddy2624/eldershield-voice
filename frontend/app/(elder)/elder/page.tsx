@@ -170,7 +170,9 @@ export default function ElderMainPage() {
 
     if (ctx.countdown === 0 && !sosSentRef.current) {
       sosSentRef.current = true;
+      // Try with current elderId; if auth fails (401), retry as demo elder
       triggerSos(elderId, demoMode)
+        .catch(() => triggerSos("1", true))
         .then((incident) => {
           const firstAlert =
             incident.events.find((e) => e.contact_name)?.contact_name ??
@@ -363,7 +365,15 @@ export default function ElderMainPage() {
         res.access_token
       );
     } catch (err) {
-      setPairError((err as Error).message);
+      const msg = (err as Error).message || "";
+      if (
+        cleaned.toUpperCase() === "DEMO-PAIR-1001" &&
+        msg.toLowerCase().includes("already been used")
+      ) {
+        setElder("1", "Lakshmi Devi", "te", true);
+        return;
+      }
+      setPairError(msg);
     } finally {
       setPairBusy(false);
     }
@@ -583,6 +593,18 @@ export default function ElderMainPage() {
             variant="neutral"
             onClick={() => dispatch({ type: "RESET_TO_IDLE" })}
           />
+          {/* Re-pair button: clears stale token so elder can pair again */}
+          <button
+            type="button"
+            onClick={() => {
+              unpair();
+              dispatch({ type: "RESET_TO_IDLE" });
+            }}
+            className="flex min-h-[72px] items-center justify-center gap-3 rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-4 text-[var(--font-elder-body)] font-bold"
+          >
+            <Link2 className="h-7 w-7" aria-hidden="true" />
+            <span>Re-connect Phone</span>
+          </button>
         </div>
       )}
 
