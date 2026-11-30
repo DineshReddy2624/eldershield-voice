@@ -23,6 +23,7 @@ import { Timeline } from "@/components/family/Timeline";
 import { BigButton } from "@/components/ui/BigButton";
 import { Toast } from "@/components/ui/Toast";
 import {
+  listElders,
   logoutUser,
   resetDemoState,
   respondToIncident,
@@ -40,6 +41,7 @@ export default function FamilyDashboardPage() {
   const logout = useAuthStore((s) => s.logout);
 
   const elderId = useElderStore((s) => s.elderId);
+  const setElder = useElderStore((s) => s.setElder);
   const demoMode = useElderStore((s) => s.demoMode);
   const setDemoMode = useElderStore((s) => s.setDemoMode);
   const { data, status, isReconnecting, error, refresh } =
@@ -48,8 +50,17 @@ export default function FamilyDashboardPage() {
   useEffect(() => {
     if (!accessToken) {
       router.replace("/family/login");
+      return;
     }
-  }, [accessToken, router]);
+    listElders()
+      .then((elders) => {
+        const first = elders[0];
+        if (first && first.id !== elderId) {
+          setElder(first.id, first.name, first.language, false);
+        }
+      })
+      .catch(() => {});
+  }, [accessToken, elderId, router, setElder]);
 
   async function handleLogout() {
     await logoutUser().catch(() => {});
@@ -273,7 +284,7 @@ export default function FamilyDashboardPage() {
         </section>
       )}
 
-      {latestIncident && (
+      {latestIncident ? (
         <div className="flex flex-col gap-2">
           <Timeline incident={latestIncident} />
           <Link
@@ -283,6 +294,15 @@ export default function FamilyDashboardPage() {
             Open incident details →
           </Link>
         </div>
+      ) : (
+        data && (
+          <section className="rounded-2xl border-2 border-[var(--color-border)] bg-[var(--color-surface)] p-5">
+            <h3 className="text-xl font-bold">SOS Timeline</h3>
+            <p className="mt-1 text-base text-[var(--color-text-muted)]">
+              No SOS alerts raised yet for {data.elder.name}.
+            </p>
+          </section>
+        )
       )}
 
       {data && (
