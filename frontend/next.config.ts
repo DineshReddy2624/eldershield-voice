@@ -11,8 +11,12 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   output: "standalone",
   async rewrites() {
+    const defaultBackend =
+      process.env.VERCEL === "1"
+        ? "https://eldershield-voice.onrender.com"
+        : "http://127.0.0.1:8000";
     const backendUrl = (
-      process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000"
+      process.env.NEXT_PUBLIC_API_URL || defaultBackend
     ).replace(/\/$/, "");
     return [
       {
