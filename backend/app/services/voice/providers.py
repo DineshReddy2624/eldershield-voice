@@ -6,7 +6,11 @@ import importlib.util
 import shutil
 from typing import Dict, List, Optional
 
-from app.services.voice.local_engines import is_asr_model_cached, is_tts_model_cached
+from app.services.voice.local_engines import (
+    is_asr_model_cached,
+    is_telugu_asr_cached,
+    is_tts_model_cached,
+)
 
 
 class SpeechRecognitionProvider(ABC):
@@ -149,6 +153,21 @@ def get_provider_capabilities() -> Dict[str, object]:
                 "ta": "Moderate accuracy; medium model recommended over tiny/base.",
             },
             install_hint="pip install faster-whisper (downloads model on first local setup; no API key).",
+        ),
+        ModelEvaluation(
+            id="whisper_telugu_tiny",
+            kind="asr",
+            name="Whisper Telugu Fine-tuned (vasista22/whisper-telugu-tiny)",
+            license="Apache-2.0 / MIT compatible (fine-tuned OpenAI Whisper)",
+            model_size="~144 MB",
+            cpu_ram_requirement="~600 MB RAM; CPU inference",
+            offline_capable=True,
+            installed_locally=is_telugu_asr_cached(),
+            supported_languages=["te"],
+            language_notes={
+                "te": "Dedicated Telugu fine-tuned ASR; outperforms faster-whisper-base on Telugu medicine responses.",
+            },
+            install_hint="Download vasista22/whisper-telugu-tiny into backend/models/whisper-telugu-tiny.",
         ),
         ModelEvaluation(
             id=vosk.provider_id,

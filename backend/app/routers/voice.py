@@ -36,7 +36,12 @@ from app.services.voice.conversation_manager import (
     reset_voice_session,
 )
 from app.services.voice.language_processor import SUPPORTED_LANGUAGES
-from app.services.voice.local_engines import synthesize_local, transcribe_local
+from app.services.voice.local_engines import (
+    get_voice_memory_status,
+    synthesize_local,
+    transcribe_local,
+    unload_voice_models,
+)
 from app.services.voice.providers import get_provider_capabilities
 
 router = APIRouter(prefix="/api/voice", tags=["Voice"])
@@ -187,6 +192,26 @@ def voice_session_reset(
 def list_voice_providers():
     """Report modular ASR/TTS provider interfaces and truthful local availability."""
     return get_provider_capabilities()
+
+
+@router.get("/memory")
+def voice_memory_status():
+    """Report loaded local speech models and process/system RAM usage."""
+    return get_voice_memory_status()
+
+
+@router.post("/models/unload")
+def voice_unload_models(
+    user: Optional[User] = Depends(get_optional_current_user),
+    device: Optional[ElderDevice] = Depends(get_optional_elder_device),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    """Unload cached ASR/TTS models to reclaim memory."""
+    resolve_query_elder_access(
+        elder_id=None, user=user, db=db, settings=settings, device=device
+    )
+    return unload_voice_models()
 
 
 @router.post("/transcribe", response_model=VoiceTranscribeResponse)

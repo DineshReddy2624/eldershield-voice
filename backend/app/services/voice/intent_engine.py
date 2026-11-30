@@ -123,7 +123,7 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         requires_confirmation=True,
         phrases={
             "en": ("i have taken", "i already took", "i took my medicine", "took medicine", "medicine taken", "taken it", "i took", "taken"),
-            "te": ("నేను మందులు వేసుకున్నాను", "మందు వేసుకున్నాను", "వేసుకున్నాను"),
+            "te": ("నేను మందులు వేసుకున్నాను", "మందు వేసుకున్నాను", "అవును, తీసుకున్నాను", "వేసుకున్నాను", "తీసుకున్నాను"),
             "hi": ("मैंने दवा ले ली", "दवा ले ली", "खा ली"),
             "ta": ("நான் மருந்து எடுத்துவிட்டேன்", "மருந்து சாப்பிட்டேன்", "எடுத்துவிட்டேன்"),
         },
@@ -133,7 +133,7 @@ INTENT_REGISTRY: Tuple[IntentDefinition, ...] = (
         requires_confirmation=False,
         phrases={
             "en": ("remind me later", "later", "in 15 minutes", "snooze", "after some time"),
-            "te": ("తర్వాత గుర్తు చేయి", "తర్వాత", "కాసేపు ఆగి"),
+            "te": ("తర్వాత గుర్తు చేయి", "ఇంకా తీసుకోలేదు", "తర్వాత", "కాసేపు ఆగి"),
             "hi": ("बाद में याद दिलाओ", "बाद में", "थोड़ी देर बाद"),
             "ta": ("பிறகு நினைவூட்டு", "பிறகு", "கொஞ்ச நேரம் கழித்து"),
         },

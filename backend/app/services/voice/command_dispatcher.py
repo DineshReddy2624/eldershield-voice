@@ -17,6 +17,7 @@ from app.services.voice.conversation_manager import (
     reset_voice_session,
 )
 from app.services.voice.intent_engine import match_intent
+from app.services.voice.intelligence import propose_intent_with_local_llm
 from app.services.voice.language_processor import (
     SUPPORTED_LANGUAGES,
     normalize_transcript,
@@ -179,6 +180,23 @@ def process_voice_command(
 
     if effective_conf < settings.voice_confidence_threshold:
         intent = "UNKNOWN"
+
+    # If deterministic rules returned UNKNOWN, consult local Ollama Intelligence Engine
+    # (strictly bounded timeout, never executes arbitrary code, falls back safely to UNKNOWN)
+    if intent == "UNKNOWN" and len(normalized) >= 3:
+        proposal = propose_intent_with_local_llm(
+            transcript=payload.transcript,
+            language=lang,
+            conversation_state=session.state,
+            pending_medicine_name=session.pending_medicine_name,
+        )
+        if (
+            proposal is not None
+            and proposal["intent"] != "UNKNOWN"
+            and proposal["confidence"] >= settings.voice_confidence_threshold
+        ):
+            intent = proposal["intent"]
+            effective_conf = min(payload.confidence, proposal["confidence"])
 
     # Handle disambiguation follow-up if user names a medicine
     if session.state == "DISAMBIGUATE_MEDICINE":

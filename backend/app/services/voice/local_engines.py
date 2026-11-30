@@ -30,6 +30,9 @@ _asr_lock = threading.Lock()
 _asr_model: Any = None
 _asr_provider_id: str = "faster_whisper_base"
 
+_te_asr_lock = threading.Lock()
+_te_asr_model: Any = None
+
 ASR_INITIAL_PROMPTS: Dict[str, str] = {
     "en": "Hello, medicine, taken, later, safe, help.",
     "hi": "नमस्ते। मैंने दवा ले ली है। मैं ठीक हूँ।",
@@ -44,6 +47,7 @@ _tts_models: Dict[str, Tuple[Any, Any]] = {}
 BASE_MODELS_DIR = Path(__file__).resolve().parents[3] / "models"
 ASR_LOCAL_SMALL_DIR = BASE_MODELS_DIR / "faster-whisper-small"
 ASR_LOCAL_BASE_DIR = BASE_MODELS_DIR / "faster-whisper-base"
+ASR_LOCAL_TELUGU_DIR = BASE_MODELS_DIR / "whisper-telugu-tiny"
 
 
 def _resolve_asr_model_source() -> Optional[str]:
@@ -122,6 +126,31 @@ def _get_asr_model() -> Any:
         return _asr_model
 
 
+def is_telugu_asr_cached() -> bool:
+    """Return True if dedicated local Telugu Whisper model is cached."""
+    return (ASR_LOCAL_TELUGU_DIR / "pytorch_model.bin").is_file()
+
+
+def _get_telugu_asr_model() -> Tuple[Any, Any]:
+    global _te_asr_model
+    if _te_asr_model is not None:
+        return _te_asr_model
+    with _te_asr_lock:
+        if _te_asr_model is not None:
+            return _te_asr_model
+        from transformers import WhisperForConditionalGeneration, WhisperProcessor
+
+        processor = WhisperProcessor.from_pretrained(
+            str(ASR_LOCAL_TELUGU_DIR), local_files_only=True
+        )
+        model = WhisperForConditionalGeneration.from_pretrained(
+            str(ASR_LOCAL_TELUGU_DIR), local_files_only=True
+        )
+        model.eval()
+        _te_asr_model = (processor, model)
+        return _te_asr_model
+
+
 def _get_tts_model(lang: str) -> Tuple[Any, Any]:
     if lang not in MMS_MODEL_REPOS:
         raise AppError(
@@ -185,7 +214,7 @@ def transcribe_local(
             )
         lang_code = cleaned
 
-    model = _get_asr_model()
+    model = _get_asr_model() if not (lang_code == "te" and is_telugu_asr_cached()) else None
     start = time.perf_counter()
 
     tmp_path: Optional[str] = None
@@ -193,6 +222,46 @@ def transcribe_local(
         with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as tmp:
             tmp.write(audio_bytes)
             tmp_path = tmp.name
+
+        if lang_code == "te" and is_telugu_asr_cached():
+            import av
+            import numpy as np
+            import torch
+
+            container = av.open(tmp_path)
+            resampler = av.audio.resampler.AudioResampler(
+                format="flt", layout="mono", rate=16000
+            )
+            chunks = []
+            for frame in container.decode(audio=0):
+                for out_frame in resampler.resample(frame):
+                    chunks.append(out_frame.to_ndarray().reshape(-1))
+            container.close()
+            audio_np = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+
+            processor, te_model = _get_telugu_asr_model()
+            input_features = processor(
+                audio_np, sampling_rate=16000, return_tensors="pt"
+            ).input_features
+            forced_ids = processor.get_decoder_prompt_ids(
+                language="te", task="transcribe"
+            )
+            with torch.no_grad():
+                predicted_ids = te_model.generate(
+                    input_features,
+                    forced_decoder_ids=forced_ids,
+                    suppress_tokens=None,
+                    max_new_tokens=96,
+                )
+            text = processor.batch_decode(predicted_ids, skip_special_tokens=True)[0].strip()
+            elapsed_ms = int((time.perf_counter() - start) * 1000)
+            return {
+                "text": text,
+                "detected_language": "te",
+                "language_probability": 1.0,
+                "processing_time_ms": elapsed_ms,
+                "provider": "whisper_telugu_tiny",
+            }
 
         segments, info = model.transcribe(
             tmp_path,
@@ -254,3 +323,35 @@ def synthesize_local(text: str, language: str) -> Dict[str, Any]:
         "processing_time_ms": elapsed_ms,
         "provider": f"mms_tts_{lang_code}",
     }
+
+
+def get_voice_memory_status() -> Dict[str, Any]:
+    """Report loaded local ASR/TTS models and current process memory usage."""
+    import gc
+    import psutil
+
+    proc = psutil.Process(os.getpid())
+    vm = psutil.virtual_memory()
+    return {
+        "asr_loaded": _asr_model is not None,
+        "asr_provider": _asr_provider_id if _asr_model is not None else None,
+        "tts_loaded_languages": sorted(_tts_models.keys()),
+        "process_rss_mb": round(proc.memory_info().rss / (1024 * 1024), 1),
+        "system_available_ram_mb": round(vm.available / (1024 * 1024), 1),
+        "gc_objects": len(gc.get_objects()),
+    }
+
+
+def unload_voice_models() -> Dict[str, Any]:
+    """Unload cached local ASR and TTS models to free RAM on demand."""
+    global _asr_model, _te_asr_model
+    import gc
+
+    with _asr_lock:
+        _asr_model = None
+    with _te_asr_lock:
+        _te_asr_model = None
+    with _tts_lock:
+        _tts_models.clear()
+    gc.collect()
+    return get_voice_memory_status()
