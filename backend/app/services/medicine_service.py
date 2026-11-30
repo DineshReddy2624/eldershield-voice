@@ -25,6 +25,7 @@ from app.models import (
     User,
 )
 from app.schemas.medicine import (
+    MedicineCreateRequest,
     MedicineListResponse,
     MedicineRespondResponse,
     MedicineResponse,
@@ -32,6 +33,86 @@ from app.schemas.medicine import (
 from app.services import events
 from app.services.elder_service import authorize_elder_access
 from app.services.notification import DemoNotificationAdapter
+
+
+def create_medicine_for_elder(
+    *,
+    db: Session,
+    elder: ElderProfile,
+    payload: MedicineCreateRequest,
+) -> MedicineResponse:
+    """Create a medicine entry for an elder."""
+    med = Medicine(
+        elder_id=elder.id,
+        name=payload.name,
+        dosage_label=payload.dosage_label,
+        instructions=payload.instructions,
+        active=payload.active,
+    )
+    db.add(med)
+    db.commit()
+    db.refresh(med)
+    return MedicineResponse(
+        id=med.id,
+        elder_id=med.elder_id,
+        name=med.name,
+        dosage_label=med.dosage_label,
+        instructions=med.instructions,
+        active=med.active,
+    )
+
+
+def respond_to_medicine_by_id(
+    *,
+    db: Session,
+    medicine_id: int,
+    action: str,
+    user: Optional[User],
+    settings: Settings,
+    device: Optional[object] = None,
+) -> MedicineRespondResponse:
+    """Record TAKEN or LATER for a medicine, creating today's log if not yet prompted."""
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if med is None:
+        raise AppError(404, "MEDICINE_NOT_FOUND", "Medicine not found.")
+
+    elder = authorize_elder_access(
+        elder_id=med.elder_id, user=user, db=db, settings=settings, device=device
+    )
+    _, day_start_utc, day_end_utc = get_elder_today_window_utc(elder.timezone)
+    log = (
+        db.query(MedicineLog)
+        .filter(
+            MedicineLog.elder_id == elder.id,
+            MedicineLog.medicine_id == med.id,
+            MedicineLog.scheduled_for >= day_start_utc,
+            MedicineLog.scheduled_for < day_end_utc,
+        )
+        .order_by(MedicineLog.scheduled_for.desc(), MedicineLog.id.desc())
+        .first()
+    )
+    if log is None:
+        now_utc = utcnow()
+        log = MedicineLog(
+            elder_id=elder.id,
+            medicine_id=med.id,
+            scheduled_for=now_utc,
+            status=MedicineStatus.PENDING,
+            prompted_at=now_utc,
+            retry_count=0,
+        )
+        db.add(log)
+        db.commit()
+        db.refresh(log)
+
+    return respond_to_medicine_log(
+        db=db,
+        log_id=log.id,
+        action=action,
+        user=user,
+        settings=settings,
+        device=device,
+    )
 
 
 def list_medicines_with_today_status(

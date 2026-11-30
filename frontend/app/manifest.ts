@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "ElderShield Voice",
     short_name: "ElderShield",
     description: "Voice-first elderly safety and family assistance",
-    start_url: "/elder",
+    start_url: "/",
     display: "standalone",
     background_color: "#fafaf7",
     theme_color: "#1e3a8a",

@@ -26,11 +26,13 @@ import { BigButton } from "@/components/ui/BigButton";
 import {
   cancelSos,
   fetchElderContacts,
+  fetchElderMedicines,
   interpretVoice,
   pairElderDevice,
   respondCheckin,
   respondMedicine,
   triggerSos,
+  type ElderMedicineItem,
   type VoicePromptContext,
 } from "@/lib/api";
 import type { Contact } from "@/lib/api-types";
@@ -68,6 +70,8 @@ export default function ElderMainPage() {
   const [pairError, setPairError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [contacts, setContacts] = useState<Contact[]>([]);
+  const [medicines, setMedicines] = useState<ElderMedicineItem[]>([]);
+  const [activeMedicineId, setActiveMedicineId] = useState<number | null>(null);
 
   const [ctx, dispatch] = useReducer(elderReducer, {
     ...initialElderContext,
@@ -82,12 +86,23 @@ export default function ElderMainPage() {
     dispatch({ type: "SET_LANGUAGE", language });
   }, [language]);
 
-  // Load priority emergency contacts once paired
+  // Load priority emergency contacts and medicines once paired
   useEffect(() => {
     if (!paired || !elderId) return;
     fetchElderContacts(elderId)
       .then((rows) => {
         if (Array.isArray(rows)) setContacts(rows);
+      })
+      .catch(() => {});
+    fetchElderMedicines(elderId)
+      .then((items) => {
+        setMedicines(items);
+        const pendingMed = items.find(
+          (m) => m.today_status === "PENDING" || m.active_log_id
+        );
+        if (pendingMed) {
+          setActiveMedicineId(pendingMed.id);
+        }
       })
       .catch(() => {});
   }, [paired, elderId]);
@@ -554,12 +569,22 @@ export default function ElderMainPage() {
           takenText={t.taken}
           laterText={t.later}
           onTaken={() => {
-            respondMedicine(elderId, "TAKEN").catch(() => {});
+            respondMedicine(
+              elderId,
+              "TAKEN",
+              ctx.scheduleId,
+              activeMedicineId
+            ).catch(() => {});
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
             speakLine(t.confirmed, null, language);
           }}
           onLater={() => {
-            respondMedicine(elderId, "LATER").catch(() => {});
+            respondMedicine(
+              elderId,
+              "LATER",
+              ctx.scheduleId,
+              activeMedicineId
+            ).catch(() => {});
             dispatch({ type: "CONFIRM_ACTION", replyText: t.confirmed });
             speakLine(t.confirmed, null, language);
           }}
@@ -615,12 +640,21 @@ export default function ElderMainPage() {
               label={t.testMedicine}
               variant="neutral"
               onClick={() => {
+                const targetMed =
+                  medicines.find((m) => m.active_log_id) ?? medicines[0];
+                setActiveMedicineId(targetMed?.id ?? null);
                 dispatch({
                   type: "SHOW_MEDICINE",
-                  scheduleId: "sched-1",
-                  label: "Morning Tablet",
+                  scheduleId: String(targetMed?.active_log_id ?? ""),
+                  label: targetMed?.name ?? "Medicine Reminder",
                 });
-                speakLine(t.medicineQuestion, null, language);
+                speakLine(
+                  targetMed?.name
+                    ? `${t.medicineQuestion} ${targetMed.name}`
+                    : t.medicineQuestion,
+                  null,
+                  language
+                );
               }}
             />
           </div>

@@ -306,12 +306,25 @@ export async function createElderSchedule(
     });
   }
 
-  // Medicine schedules require an existing medicine_id on the backend
-  const medList = await apiFetch<{ items?: Array<{ id?: number; medicine_id?: number }> }>(
+  // Medicine schedules: reuse existing medicine or create one via POST /api/medicines
+  const medList = await apiFetch<{ items?: Array<{ id?: number }> }>(
     `/api/medicines?elder_id=${numericId}`
   ).catch(() => ({ items: [] }));
-  const firstMed = medList.items?.[0];
-  const medicineId = firstMed?.medicine_id ?? firstMed?.id;
+  let medicineId = medList.items?.[0]?.id;
+
+  if (!medicineId) {
+    const createdMed = await apiFetch<{ id: number }>("/api/medicines", {
+      method: "POST",
+      body: JSON.stringify({
+        elder_id: numericId,
+        name: payload.label,
+        dosage_label: "",
+        active: true,
+      }),
+    }).catch(() => null);
+    medicineId = createdMed?.id;
+  }
+
   if (!medicineId) {
     return null;
   }
@@ -566,33 +579,62 @@ export async function respondCheckin(elderId: string) {
   });
 }
 
+export interface ElderMedicineItem {
+  id: number;
+  name: string;
+  dosage_label?: string;
+  today_status?: string | null;
+  active_log_id?: number | null;
+}
+
+export async function fetchElderMedicines(
+  elderId: string
+): Promise<ElderMedicineItem[]> {
+  const numericId = toNumericId(elderId);
+  const res = await apiFetch<{ items?: ElderMedicineItem[] }>(
+    `/api/medicines?elder_id=${numericId}`
+  ).catch(() => ({ items: [] }));
+  return Array.isArray(res.items) ? res.items : [];
+}
+
 export async function respondMedicine(
   elderId: string,
   action: "TAKEN" | "LATER",
-  logId?: string | number | null
+  logId?: string | number | null,
+  medicineId?: string | number | null
 ) {
   const numericId = toNumericId(elderId);
   let targetLogId = logId ? Number(logId) : 0;
+  let targetMedId = medicineId ? Number(medicineId) : 0;
 
-  if (!targetLogId) {
-    const medList = await apiFetch<{
-      items?: Array<{ id?: number; active_log_id?: number | null }>;
-    }>(`/api/medicines?elder_id=${numericId}`).catch(() => ({ items: [] }));
-    const active = medList.items?.find((m) => m.active_log_id);
+  if (!targetLogId && !targetMedId) {
+    const items = await fetchElderMedicines(String(numericId));
+    const active = items.find((m) => m.active_log_id) ?? items[0];
     targetLogId = Number(active?.active_log_id ?? 0);
+    targetMedId = Number(active?.id ?? 0);
   }
 
-  if (!targetLogId) {
-    return null;
+  if (targetLogId) {
+    return apiFetch<Record<string, unknown>>(
+      `/api/medicines/${targetLogId}/respond`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      }
+    );
   }
 
-  return apiFetch<Record<string, unknown>>(
-    `/api/medicines/${targetLogId}/respond`,
-    {
-      method: "POST",
-      body: JSON.stringify({ action }),
-    }
-  );
+  if (targetMedId) {
+    return apiFetch<Record<string, unknown>>(
+      `/api/medicines/by-medicine/${targetMedId}/respond`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      }
+    );
+  }
+
+  return null;
 }
 
 export function respondToIncident(incidentId: string, contactName: string) {

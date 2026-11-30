@@ -12,6 +12,7 @@ from app.schemas._validators import normalize_trimmed_text
 class MedicineCreateRequest(BaseModel):
     """Payload to create a medicine entry for an elder."""
 
+    elder_id: Optional[int] = Field(default=None, ge=1)
     name: str = Field(..., min_length=1, max_length=120, examples=["Metformin"])
     dosage_label: str = Field(default="", max_length=120, examples=["500 mg"])
     instructions: Optional[str] = Field(default=None, max_length=500)

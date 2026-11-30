@@ -19,7 +19,7 @@ const serwist = new Serwist({
   fallbacks: {
     entries: [
       {
-        url: "/elder",
+        url: "/",
         matcher({ request }) {
           return request.destination === "document";
         },
